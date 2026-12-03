@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono);
+  /* display face: wordmark, headings, big numbers */
+  --font-display: var(--font-bricolage), var(--font-geist-sans), sans-serif;
+  --font-brand: var(--font-bricolage), var(--font-geist-sans), sans-serif;
+}
+
+/*
+ * LearnScroll palette ("chalkboard at night"):
+ * deep ink canvas, lime for actions and progress, violet as the second voice,
+ * amber "spark" for the clicked-for-me reaction.
+ */
+@theme {
+  --color-ls-bg: #0b0c10;
+  --color-ls-surface: #13151b;
+  --color-ls-raised: #1d2029;
+  --color-ls-hover: #181a22;
+  --color-ls-line: #252935;
+  --color-ls-text: #eceef3;
+  --color-ls-muted: #9aa0ae;
+  --color-ls-faint: #686e7c;
+  --color-ls-ink: #0b0c10;
+  --color-ls-accent: #c6f45e;
+  --color-ls-accent-hover: #b4e64a;
+  --color-ls-accent-soft: #e6fbb6;
+  --color-ls-violet: #8f7dff;
+  --color-ls-spark: #ffc23d;
+  --color-ls-danger: #ff5d6c;
+}
+
+html,
+body {
+  overscroll-behavior-y: contain;
+  background: #0b0c10;
+  color: #eceef3;
+}
+
+/* Topic deck outline: lime -> cyan -> violet, used for unseen topics and active selections. */
+.deck-ring {
+  background: linear-gradient(135deg, #c6f45e 0%, #5ee6d0 50%, #8f7dff 100%);
+}
+
+/* Subtle dotted "notebook" texture for empty states and the sign-in page. */
+.ls-dots {
+  background-image: radial-gradient(rgba(236, 238, 243, 0.07) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes like-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes quiz-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop-spring {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  80% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes float-up-fade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.98);
+  }
+}
+
+@keyframes swipe-hint-bounce {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}

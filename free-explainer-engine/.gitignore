@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+projects/
+output/
+models/tts/hub/
+*.wav
+*.mp4
+*.srt
+.pytest_cache/
+cache/
+models/whisper/

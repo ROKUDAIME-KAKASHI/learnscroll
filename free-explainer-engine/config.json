@@ -1,0 +1,73 @@
+{
+  "project_name": "free-explainer-engine",
+  "video": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "codec": "libx264",
+    "preset": "medium",
+    "crf": 23,
+    "audio_codec": "aac",
+    "audio_sample_rate": 24000,
+    "audio_bitrate": "128k"
+  },
+  "hardware": {
+    "device": "cpu",
+    "max_vram_gb": 4,
+    "low_memory_mode": true,
+    "cleanup_temp": true
+  },
+  "voice": {
+    "engine": "kokoro",
+    "lang_code": "a",
+    "default_voice": "af_heart",
+    "speed": 1.0,
+    "pause_between_scenes_sec": 0.25,
+    "cache_dir": "cache/tts",
+    "model_dir": "models/tts",
+    "energetic": true,
+    "personas": true
+  },
+  "music": {
+    "enabled": true,
+    "volume_db": -18.0,
+    "default_mood": "curiosity",
+    "sample_rate": 24000
+  },
+  "subtitles": {
+    "burn_in": true,
+    "export_srt": true,
+    "font_size": 56,
+    "max_chars_per_line": 28,
+    "word_timing": true,
+    "whisper_model": "base.en",
+    "whisper_model_dir": "models/whisper"
+  },
+  "paths": {
+    "projects_dir": "projects",
+    "output_dir": "output",
+    "assets_dir": "assets",
+    "models_dir": "models",
+    "cache_dir": "cache"
+  },
+  "render": {
+    "supersample": 2,
+    "bloom": true,
+    "transition": "fade",
+    "transition_sec": 0.35,
+    "grain": 3,
+    "vignette": true,
+    "contrast": 1.04,
+    "saturation": 1.08,
+    "lut_path": "",
+    "engine": "hyperframes",
+    "hyperframes_cli_version": "0.10.2",
+    "hyperframes_quality": "looks"
+  },
+  "audio": {
+    "master": true,
+    "loudness_lufs": -14,
+    "sfx": true,
+    "sfx_volume": 0.5
+  }
+}
