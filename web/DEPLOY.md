@@ -35,7 +35,8 @@ students ──> Vercel (Next.js app) ──> Neon Postgres  (accounts, progress
 1. **Neon**: create a project at neon.tech and copy the connection string (`postgresql://...sslmode=require`).
    The app creates its tables (`ls_users`, `ls_sessions`, `ls_user_state`, `ls_requests`, `ls_clip_counters`, `ls_kv`) on first use.
 2. **Secrets**: make two long random strings, for example in PowerShell:
-   `-join ((48..57)+(97..122) | Get-Random -Count 40 | % {[char]$_})`. One is `STUDIO_TOKEN`, one is `ADMIN_TOKEN`.
+   `$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | % { $_.ToString('x2') }) -join ''`
+   (run it twice). One is `STUDIO_TOKEN`, one is `ADMIN_TOKEN`.
 3. **Vercel**: import the `web/` folder as a project (framework: Next.js, root directory: `web`).
    Add `DATABASE_URL`, `STUDIO_TOKEN`, `ADMIN_TOKEN` and `ADMIN_EMAILS` (your email) under Settings → Environment Variables.
 4. **Blob storage**: in Vercel → Storage, create a Blob store and connect it to the project. Copy its
