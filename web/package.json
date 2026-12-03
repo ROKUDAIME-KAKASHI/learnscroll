@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "posters": "node scripts/make-posters.mjs",
-    "upload-videos": "node scripts/upload-video.mjs --all"
+    "upload-videos": "node scripts/upload-video.mjs --all",
+    "prebuild": "node scripts/build-video-index.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

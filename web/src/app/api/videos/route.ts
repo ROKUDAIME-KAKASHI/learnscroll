@@ -1,6 +1,7 @@
 import { readdir } from 'fs/promises';
 import path from 'path';
 import manifest from '@/data/video-manifest.json';
+import videoIndex from '@/data/video-index.json';
 import { qualityFromCounters } from '@/lib/requestTypes';
 import { getStore } from '@/lib/server/store';
 
@@ -11,8 +12,9 @@ type Manifest = Record<string, { video: string; poster?: string }>;
  *
  * Where videos come from, merged in this order (later wins):
  *  1. public/videos/** and public/posters/*.jpg on this machine (local studio setup)
- *  2. src/data/video-manifest.json (videos uploaded to blob storage with `npm run upload-videos`, for hosting)
- *  3. published requests that carry their own videoUrl (made by the studio while the app is hosted)
+ *  2. src/data/video-index.json, the same list captured at build time (Vercel functions cannot read public/)
+ *  3. src/data/video-manifest.json (videos uploaded to blob storage with `npm run upload-videos`, for hosting)
+ *  4. published requests that carry their own videoUrl (made by the studio while the app is hosted)
  * quality = shared 0-100 score per lesson from what learners actually do (see qualityFromCounters).
  */
 export async function GET() {
@@ -35,6 +37,12 @@ export async function GET() {
     }
   } catch {
     /* hosted: public/ isn't on the function's disk; the manifest and the database cover it */
+  }
+
+  // build-time list of public/videos (written by scripts/build-video-index.mjs before next build)
+  for (const [id, m] of Object.entries(videoIndex as Manifest)) {
+    if (!urls[id]) urls[id] = m.video;
+    if (m.poster && !posters[id]) posters[id] = m.poster;
   }
 
   for (const [id, m] of Object.entries(manifest as Manifest)) {

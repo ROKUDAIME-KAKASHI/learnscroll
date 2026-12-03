@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
 import { neon } from '@neondatabase/serverless';
 import type { ClipCounters, EngagementType, VideoRequestRecord } from '@/lib/requestTypes';
+// requests published while the app ran locally, shipped with the code so hosted mode still credits them
+import localRequests from '../../../scripts/requests/requests.json';
 
 /**
  * Shared data for everyone using the app: requests and collaborations, per-lesson quality counters,
@@ -151,7 +153,10 @@ function neonStore(url: string): Store {
     async listRequests() {
       await schema();
       const rows = (await sql`select data from ls_requests order by created_at asc`) as { data: VideoRequestRecord }[];
-      return rows.map((r) => r.data);
+      const live = rows.map((r) => r.data);
+      const known = new Set(live.map((r) => r.id));
+      const seeded = (localRequests as VideoRequestRecord[]).filter((r) => r.status === 'published' && !known.has(r.id));
+      return [...seeded, ...live];
     },
     async getRequest(id) {
       await schema();
