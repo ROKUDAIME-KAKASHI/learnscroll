@@ -54,7 +54,11 @@ students ──> Vercel (Next.js app) ──> Neon Postgres  (accounts, progress
 
 ## Running the studio
 
-On the studio PC, from `free-explainer-engine/`:
+Easiest: put `LS_STUDIO_URL`, `STUDIO_TOKEN` and `BLOB_READ_WRITE_TOKEN` in `web/.env.studio` (see
+`.env.example`; the file is gitignored). Then `npm run dev` in `web/` starts the site and the studio worker
+together (worker output is prefixed `[studio]`); `npm run dev:site` starts the site alone.
+
+Alternatively, run the worker by hand on the studio PC, from `free-explainer-engine/`:
 
 ```powershell
 $env:STUDIO_TOKEN = "<same as on Vercel>"
