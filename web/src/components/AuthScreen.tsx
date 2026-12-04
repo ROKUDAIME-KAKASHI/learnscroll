@@ -23,6 +23,7 @@ export function AuthScreen({ initialMode = 'signup' }: { initialMode?: Mode }) {
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [offerSignup, setOfferSignup] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,6 +38,8 @@ export function AuthScreen({ initialMode = 'signup' }: { initialMode?: Mode }) {
       const d = (await res.json()) as { user?: AccountInfo; state?: SyncedState | null; error?: string };
       if (!res.ok || !d.user) {
         setError(d.error ?? 'Something went wrong. Try again.');
+        // a failed sign-in is often someone who never made an account: offer that right here
+        setOfferSignup(mode === 'signin' && res.status === 401);
         return;
       }
       signInWithAccount(d.user, d.state ?? null);
@@ -47,8 +50,17 @@ export function AuthScreen({ initialMode = 'signup' }: { initialMode?: Mode }) {
     }
   };
 
-  const canSubmit =
-    email.includes('@') && password.length >= (mode === 'signup' ? 8 : 1) && (mode === 'signin' || name.trim().length >= 2);
+  // same rules as the server, spelled out so a grey button never leaves people guessing
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
+  const missing: string[] = [];
+  if (mode === 'signup' && name.trim().length < 2) missing.push('your name (2+ letters)');
+  if (!emailOk) missing.push('a full email address, like you@school.edu');
+  if (mode === 'signup' && password.length < 8) {
+    missing.push(password.length ? `a longer password (${8 - password.length} more character${8 - password.length === 1 ? '' : 's'})` : 'a password (8+ characters)');
+  }
+  if (mode === 'signin' && !password) missing.push('your password');
+  const canSubmit = missing.length === 0;
+  const touched = Boolean(name || email || password);
 
   return (
     <div className="min-h-dvh bg-ls-bg ls-dots text-ls-text flex items-center">
@@ -95,6 +107,7 @@ export function AuthScreen({ initialMode = 'signup' }: { initialMode?: Mode }) {
                 onClick={() => {
                   setMode(k);
                   setError('');
+                  setOfferSignup(false);
                 }}
                 className={`h-10 rounded-full cursor-pointer transition-colors ${mode === k ? 'bg-ls-text text-ls-ink' : 'text-ls-muted hover:text-ls-text'}`}
               >
@@ -147,9 +160,25 @@ export function AuthScreen({ initialMode = 'signup' }: { initialMode?: Mode }) {
               </span>
             </Field>
             {error && (
-              <p className="text-sm text-ls-danger" role="alert">
-                {error}
-              </p>
+              <div className="text-sm text-ls-danger" role="alert">
+                <p>{error}</p>
+                {offerSignup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signup');
+                      setError('');
+                      setOfferSignup(false);
+                    }}
+                    className="mt-1.5 font-semibold text-ls-accent underline underline-offset-2 cursor-pointer"
+                  >
+                    New here? Create an account with this email
+                  </button>
+                )}
+              </div>
+            )}
+            {touched && !canSubmit && (
+              <p className="text-xs text-ls-muted">Still needed: {missing.join(', ')}.</p>
             )}
             <button
               type="submit"
