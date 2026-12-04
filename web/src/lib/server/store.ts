@@ -1,5 +1,5 @@
 import 'server-only';
-import { mkdir, readFile, writeFile } from 'fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'fs/promises';
 import path from 'path';
 import { neon } from '@neondatabase/serverless';
 import type { ClipCounters, EngagementType, VideoRequestRecord } from '@/lib/requestTypes';
@@ -27,6 +27,11 @@ export interface Store {
   createRequest(rec: VideoRequestRecord, brief: string): Promise<void>;
   updateRequest(id: string, patch: Partial<VideoRequestRecord>, brief?: string): Promise<VideoRequestRecord | null>;
   getBrief(id: string): Promise<string>;
+  /** removes the request and its brief for good */
+  deleteRequest(id: string): Promise<boolean>;
+  /** small shared JSON values (hidden lessons, reports, ...) */
+  getKv<T>(key: string): Promise<T | null>;
+  setKv(key: string, value: unknown): Promise<void>;
   addCounters(events: { clipId: string; type: EngagementType }[]): Promise<void>;
   getCounters(): Promise<Record<string, ClipCounters>>;
   beat(b: StudioBeat): Promise<void>;
@@ -54,6 +59,10 @@ const QUEUE_DIR = path.join(REQ_DIR, 'queue');
 const INDEX = path.join(REQ_DIR, 'requests.json');
 const COUNTERS = path.join(REQ_DIR, 'clip-stats.json');
 const STUDIO = path.join(REQ_DIR, 'studio.json');
+
+function kvFile(key: string): string {
+  return path.join(REQ_DIR, `kv-${key.replace(/[^a-z0-9_-]/gi, '_')}.json`);
+}
 
 async function readJson<T>(file: string, fallback: T): Promise<T> {
   try {
@@ -107,6 +116,17 @@ const fileStore: Store = {
       return '';
     }
   },
+  deleteRequest: (id) =>
+    locked(async () => {
+      const index = await readJson<VideoRequestRecord[]>(INDEX, []);
+      const next = index.filter((r) => r.id !== id);
+      if (next.length === index.length) return false;
+      await writeJson(INDEX, next);
+      await unlink(path.join(QUEUE_DIR, `${id}.md`)).catch(() => undefined);
+      return true;
+    }),
+  getKv: <T>(key: string) => readJson<T | null>(kvFile(key), null),
+  setKv: (key, value) => writeJson(kvFile(key), value),
   addCounters: (events) =>
     locked(async () => {
       const all = await readJson<Record<string, ClipCounters>>(COUNTERS, {});
@@ -183,6 +203,21 @@ function neonStore(url: string): Store {
       await schema();
       const rows = (await sql`select brief from ls_requests where id = ${id}`) as { brief: string }[];
       return rows[0]?.brief ?? '';
+    },
+    async deleteRequest(id) {
+      await schema();
+      const rows = (await sql`delete from ls_requests where id = ${id} returning id`) as { id: string }[];
+      return rows.length > 0;
+    },
+    async getKv<T>(key: string) {
+      await schema();
+      const rows = (await sql`select value from ls_kv where key = ${key}`) as { value: T }[];
+      return rows[0]?.value ?? null;
+    },
+    async setKv(key, value) {
+      await schema();
+      await sql`insert into ls_kv (key, value) values (${key}, ${JSON.stringify(value)}::jsonb)
+        on conflict (key) do update set value = excluded.value, updated_at = now()`;
     },
     async addCounters(events) {
       await schema();

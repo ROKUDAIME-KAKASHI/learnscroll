@@ -23,6 +23,7 @@ web/scripts/requests/worker.log
 web/scripts/requests/.worker.lock
 web/scripts/requests/studio.json
 web/scripts/requests/clip-stats.json
+web/scripts/requests/kv-*.json
 
 # python
 __pycache__/

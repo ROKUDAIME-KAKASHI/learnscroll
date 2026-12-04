@@ -1,5 +1,6 @@
 'use client';
 
+import { useShowAdminLink } from '@/lib/useAdminLink';
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -43,6 +44,7 @@ interface SettingsViewProps {
 /** Profile: header, stats, highlights, and a grid of your posts / reshares / saved / liked reels. */
 export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: SettingsViewProps) {
   const { state, topics, updateSettings, toggleFollowCreator, exportUserData, signOut, deleteAccount, isGuest } = useApp();
+  const showAdmin = useShowAdminLink();
   const { clips, posters, published } = useCatalog();
   const { toast, show } = useToast();
 
@@ -445,9 +447,11 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
           </Group>
           <Group title="Data and account">
             <Row icon={<Download size={22} />} label="Download your data" onClick={handleExport} />
-            <Link href="/admin" className="flex items-center gap-4 px-4 py-3.5 hover:bg-white/5">
-              <Shield size={22} /> <span className="flex-1 text-[15px]">Admin</span> <ChevronRight size={18} className="text-ls-muted" />
-            </Link>
+            {showAdmin && (
+              <Link href="/admin" className="flex items-center gap-4 px-4 py-3.5 hover:bg-white/5">
+                <Shield size={22} /> <span className="flex-1 text-[15px]">Admin</span> <ChevronRight size={18} className="text-ls-muted" />
+              </Link>
+            )}
           </Group>
           <Group title="Account">
             {isGuest ? (

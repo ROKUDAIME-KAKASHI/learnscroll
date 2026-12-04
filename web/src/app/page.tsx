@@ -4,6 +4,7 @@ import React, { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { Bell, CirclePlay, Compass, Ellipsis, Plus, Shield, Sun } from 'lucide-react';
 import { useApp } from '@/lib/store';
+import { useShowAdminLink } from '@/lib/useAdminLink';
 import { AuthScreen } from '@/components/AuthScreen';
 import { OnboardingFlow } from '@/components/OnboardingFlow';
 import { ForYouView } from '@/components/ForYouView';
@@ -36,6 +37,7 @@ export default function HomePage() {
 
 function AppShell() {
   const { state, isGuest } = useApp();
+  const showAdmin = useShowAdminLink();
   const [wantsAccount, setWantsAccount] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [moreOpen, setMoreOpen] = useState(false);
@@ -160,22 +162,24 @@ function AppShell() {
             </p>
             <p className="mt-1 text-xs text-ls-muted">{state.xp ?? 0} XP earned</p>
           </button>
-          {moreOpen && (
+          {showAdmin && moreOpen && (
             <div className="absolute bottom-14 left-0 w-[240px] rounded-2xl bg-ls-raised border border-ls-line shadow-2xl p-1.5 animate-[fade-in_0.12s_ease-out]">
               <Link href="/admin" className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm hover:bg-white/5">
                 <Shield size={18} /> Admin
               </Link>
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => setMoreOpen((o) => !o)}
-            className="w-full flex items-center gap-3.5 rounded-xl px-3 h-12 text-ls-muted hover:bg-ls-hover hover:text-ls-text transition cursor-pointer"
-            aria-expanded={moreOpen}
-          >
-            <Ellipsis size={22} />
-            <span className="hidden xl:inline text-[15px]">More</span>
-          </button>
+          {showAdmin && (
+            <button
+              type="button"
+              onClick={() => setMoreOpen((o) => !o)}
+              className="w-full flex items-center gap-3.5 rounded-xl px-3 h-12 text-ls-muted hover:bg-ls-hover hover:text-ls-text transition cursor-pointer"
+              aria-expanded={moreOpen}
+            >
+              <Ellipsis size={22} />
+              <span className="hidden xl:inline text-[15px]">More</span>
+            </button>
+          )}
         </div>
       </nav>
 

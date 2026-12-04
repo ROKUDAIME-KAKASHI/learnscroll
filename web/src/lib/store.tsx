@@ -845,6 +845,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notes,
       createdAt: new Date().toISOString(),
     };
+    // also tell the team's server-side queue (the local copy below keeps working offline)
+    fetch('/api/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clipId, reason, notes }),
+    }).catch(() => {});
     setState((prev) => ({
       ...prev,
       reports: [report, ...prev.reports],
