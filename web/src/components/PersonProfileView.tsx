@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Clapperboard, Share, Users } from 'lucide-react';
 import { useApp } from '@/lib/store';
-import { getCreatorName } from '@/lib/clipDiscovery';
+import { api, useNeedAccount, useSocial } from '@/lib/social';
+import { getCreatorName, sortNewestFirst } from '@/lib/clipDiscovery';
 import { COMMUNITY_TOPIC, handleFor, useCatalog } from '@/lib/catalog';
 import { shareProfileLink } from '@/lib/share';
 import { Avatar } from '@/components/ui/Avatar';
@@ -22,7 +23,11 @@ interface PersonProfileViewProps {
 
 /** Someone else's profile: header, real numbers, and a grid of what they made alone and together. */
 export function PersonProfileView({ name, onBack, onOpenReels }: PersonProfileViewProps) {
-  const { state, topics, toggleFollowCreator } = useApp();
+  const { state, topics, toggleFollowCreator, isGuest } = useApp();
+  const { openInbox } = useSocial();
+  const needAccount = useNeedAccount();
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [followers, setFollowers] = useState<number | null>(null);
   const { clips, posters, quality, published, ready } = useCatalog();
   const { toast, show } = useToast();
   const [tab, setTab] = useState<PersonTab>('made');
@@ -47,7 +52,7 @@ export function PersonProfileView({ name, onBack, onOpenReels }: PersonProfileVi
       if (getCreatorName(c, sourceById.get(c.sourceId)).trim().toLowerCase() === key) madeList.push(c);
       if (crediting.has(c.id) || (c.coCreators ?? []).some((n) => n.trim().toLowerCase() === key)) togetherList.push(c);
     }
-    return { made: madeList, together: togetherList };
+    return { made: sortNewestFirst(madeList, published), together: sortNewestFirst(togetherList, published) };
   }, [clips, published, sourceById, key]);
 
   const { totalViews, avgQuality } = useMemo(() => {
@@ -72,6 +77,24 @@ export function PersonProfileView({ name, onBack, onOpenReels }: PersonProfileVi
     return best ? topicById.get(best)?.name : undefined;
   }, [made, together, topicById]);
 
+  // their account (if they have one) and real follower count come from the server
+  useEffect(() => {
+    let live = true;
+    api<{ accountId?: string; followers?: number }>(`/api/people?name=${encodeURIComponent(name)}`).then((d) => {
+      if (!live || !d) return;
+      setAccountId(d.accountId ?? null);
+      if (typeof d.followers === 'number') setFollowers(d.followers);
+    });
+    return () => {
+      live = false;
+    };
+  }, [name]);
+  const canMessage = Boolean(accountId) && accountId !== state.user?.id;
+  const message = () => {
+    if (isGuest) needAccount();
+    else if (accountId) openInbox(accountId, name);
+  };
+
   const grid = tab === 'made' ? made : together;
   const tabs: { key: PersonTab; label: string; icon: React.ReactNode }[] = [
     { key: 'made', label: 'Made', icon: <Clapperboard size={16} /> },
@@ -83,6 +106,7 @@ export function PersonProfileView({ name, onBack, onOpenReels }: PersonProfileVi
   };
   const follow = () => {
     toggleFollowCreator(name);
+    setFollowers((n) => (n === null ? n : Math.max(0, n + (isFollowing ? -1 : 1))));
     show(isFollowing ? `Unfollowed ${name}` : `Following ${name}`);
   };
 
@@ -103,13 +127,17 @@ export function PersonProfileView({ name, onBack, onOpenReels }: PersonProfileVi
           <Avatar name={name} size={76} ring={made.length > 0 ? 'story' : 'none'} />
           <div className="min-w-0 flex-1">
             <h1 className="font-display text-[26px] md:text-[32px] font-extrabold leading-tight tracking-[-0.02em] break-words">{name}</h1>
-            <p className="text-sm text-ls-muted truncate">@{handle}</p>
+            <p className="text-sm text-ls-muted truncate">
+              @{handle}
+              {followers !== null && <> · <span className="tabular-nums">{followers}</span> {followers === 1 ? 'follower' : 'followers'}</>}
+            </p>
             <p className="mt-2 text-sm leading-snug">
               {topTopic ? `Makes lessons about ${topTopic} on LearnScroll` : 'Makes lessons on LearnScroll'}
             </p>
           </div>
           <div className="hidden md:flex gap-2">
             <ProfileButton primary={!isFollowing} onClick={follow}>{isFollowing ? 'Following' : 'Follow'}</ProfileButton>
+            {canMessage && <ProfileButton onClick={message}>Message</ProfileButton>}
             <ProfileButton onClick={share}>Share</ProfileButton>
           </div>
         </div>
@@ -121,8 +149,9 @@ export function PersonProfileView({ name, onBack, onOpenReels }: PersonProfileVi
           <Stat n={avgQuality ?? '–'} label="avg quality" />
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2 md:hidden">
+        <div className={`mt-4 grid gap-2 md:hidden ${canMessage ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <ProfileButton wide primary={!isFollowing} onClick={follow}>{isFollowing ? 'Following' : 'Follow'}</ProfileButton>
+          {canMessage && <ProfileButton wide onClick={message}>Message</ProfileButton>}
           <ProfileButton wide onClick={share}>Share</ProfileButton>
         </div>
       </section>

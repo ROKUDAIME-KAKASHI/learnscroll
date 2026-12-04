@@ -1,4 +1,5 @@
 import { authorized, getStore } from '@/lib/server/store';
+import { notifyPublished } from '@/lib/server/social';
 
 /**
  * Studio PC job queue (hosted mode). All calls need Authorization: Bearer STUDIO_TOKEN.
@@ -32,6 +33,8 @@ export async function POST(request: Request) {
     if (!/^https:\/\//.test(videoUrl)) return Response.json({ error: 'videoUrl must be an https URL' }, { status: 400 });
     const posterUrl = typeof b.posterUrl === 'string' && /^https:\/\//.test(b.posterUrl) ? b.posterUrl : undefined;
     const saved = await store.updateRequest(id, { status: 'published', finishedAt: now, videoUrl, posterUrl, note: undefined });
+    // tell the credited students their lesson is live (never blocks the studio's upload)
+    if (saved) await notifyPublished(saved).catch(() => undefined);
     return Response.json({ request: saved });
   }
 

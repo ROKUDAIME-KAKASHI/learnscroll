@@ -7,6 +7,7 @@ export interface PublishedRequestRecord {
   topicId: string;
   author: string;
   submittedAt: string;
+  finishedAt?: string;
   kind?: 'solo' | 'collab';
   credits?: string[];
   /** account ids (or "name:<name>" for older records) of everyone credited */
@@ -61,6 +62,27 @@ export function mergePlayableClips(
       ...c,
       videoUrl: videoUrls[c.id] ?? c.videoUrl ?? `/videos/${c.id}.mp4`,
     }));
+}
+
+/**
+ * Newest first. Published requests are dated by finishedAt (fallback submittedAt); clips with no
+ * date (seed lessons) go after the dated ones, keeping their existing order.
+ */
+export function sortNewestFirst(clips: Clip[], published: PublishedRequestRecord[]): Clip[] {
+  const when = new Map<string, number>();
+  for (const r of published) {
+    const t = Date.parse(r.finishedAt ?? '') || Date.parse(r.submittedAt);
+    if (!Number.isNaN(t)) when.set(r.id, t);
+  }
+  return clips
+    .map((c, i) => ({ c, i, t: when.get(c.id) }))
+    .sort((a, b) => {
+      if (a.t !== undefined && b.t !== undefined) return b.t - a.t || a.i - b.i;
+      if (a.t !== undefined) return -1;
+      if (b.t !== undefined) return 1;
+      return a.i - b.i;
+    })
+    .map((x) => x.c);
 }
 
 export function getCreatorName(clip: Clip, source?: Source): string {

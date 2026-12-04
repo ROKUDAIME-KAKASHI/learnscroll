@@ -1,15 +1,19 @@
 'use client';
 
 import React from 'react';
-import { ArrowLeft, Flame, Shield, Target, Users, Zap } from 'lucide-react';
+import { ArrowLeft, Flame, MessageCircle, Shield, Target, Users, Zap } from 'lucide-react';
 import { useApp } from '@/lib/store';
+import { useNeedAccount, useSocial } from '@/lib/social';
+import { NotificationsList } from '@/components/NotificationsList';
 import { usePersonStats } from '@/lib/people';
 import { useStudio } from '@/lib/studio';
 import { RequestRow, StudioBanner, useMyRequests } from '@/components/CreateView';
 
 /** Updates: your requests and collaborations with live timers, then streak, week, quizzes, topics. */
-export function ProgressView({ onBack }: { onBack?: () => void }) {
-  const { state, topics, todaySet } = useApp();
+export function ProgressView({ onBack, onOpenReels }: { onBack?: () => void; onOpenReels?: (clipId?: string) => void }) {
+  const { state, topics, todaySet, isGuest } = useApp();
+  const { unreadMessages, openInbox } = useSocial();
+  const needAccount = useNeedAccount();
   const studio = useStudio();
   const { mine } = useMyRequests();
   const me = usePersonStats(state.user?.guest ? undefined : state.user?.id, state.user?.displayName);
@@ -47,8 +51,19 @@ export function ProgressView({ onBack }: { onBack?: () => void }) {
         <button type="button" onClick={onBack} className="md:hidden cursor-pointer" aria-label="Back">
           <ArrowLeft size={26} />
         </button>
-        <h1 className="font-display text-[26px] md:text-[30px] font-extrabold tracking-[-0.02em]">Updates</h1>
+        <h1 className="font-display text-[26px] md:text-[30px] font-extrabold tracking-[-0.02em] flex-1">Updates</h1>
+        <button
+          type="button"
+          onClick={() => (isGuest ? needAccount() : openInbox())}
+          className="relative h-9 w-9 rounded-full bg-ls-raised flex items-center justify-center cursor-pointer"
+          aria-label="Messages"
+        >
+          <MessageCircle size={18} />
+          {unreadMessages > 0 && <span className="absolute top-0 right-0 h-2.5 w-2.5 rounded-full bg-ls-accent ring-2 ring-ls-bg" aria-label="New messages" />}
+        </button>
       </header>
+
+      <NotificationsList onOpenReels={onOpenReels} />
 
       {/* requests and collaborations */}
       <section className="pt-2">

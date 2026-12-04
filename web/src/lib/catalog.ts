@@ -15,10 +15,47 @@ export interface CatalogData {
 
 let cache: CatalogData | null = null;
 let inflight: Promise<CatalogData> | null = null;
+const listeners = new Set<(d: CatalogData) => void>();
+const REFRESH_MS = 60_000;
+let lastFetchAt = 0;
+let refreshTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Refetch in the background (one shared in-flight request) and push the result to every subscriber. */
+function refreshCatalog(force = false) {
+  if (inflight) return;
+  if (!force && Date.now() - lastFetchAt < 10_000) return;
+  void fetchCatalog().then((d) => listeners.forEach((fn) => fn(d)));
+}
+
+function onVisible() {
+  if (document.visibilityState === 'visible') refreshCatalog();
+}
+
+function startRefreshing() {
+  if (refreshTimer) return;
+  refreshTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') refreshCatalog(true);
+  }, REFRESH_MS);
+  window.addEventListener('focus', onVisible);
+  document.addEventListener('visibilitychange', onVisible);
+}
+
+function stopRefreshing() {
+  if (!refreshTimer) return;
+  clearInterval(refreshTimer);
+  refreshTimer = null;
+  window.removeEventListener('focus', onVisible);
+  document.removeEventListener('visibilitychange', onVisible);
+}
 
 function loadCatalog(): Promise<CatalogData> {
   if (cache) return Promise.resolve(cache);
+  return fetchCatalog();
+}
+
+function fetchCatalog(): Promise<CatalogData> {
   if (inflight) return inflight;
+  lastFetchAt = Date.now();
   type VideosResponse = {
     urls?: Record<string, string>;
     posters?: Record<string, string>;
@@ -33,13 +70,19 @@ function loadCatalog(): Promise<CatalogData> {
       .then((r) => (r.ok ? (r.json() as Promise<RequestsResponse>) : {}))
       .catch((): RequestsResponse => ({})),
   ]).then(([videos, requests]: [VideosResponse, RequestsResponse]) => {
-    cache = {
-      urls: videos.urls ?? {},
-      posters: videos.posters ?? {},
-      quality: videos.quality ?? {},
-      published: requests.requests ?? [],
-    };
     inflight = null;
+    // a failed refresh must not wipe what we already have
+    const next: CatalogData = {
+      urls: videos.urls ?? cache?.urls ?? {},
+      posters: videos.posters ?? cache?.posters ?? {},
+      quality: videos.quality ?? cache?.quality ?? {},
+      published: requests.requests ?? cache?.published ?? [],
+    };
+    // keep the same object when nothing changed so consumers (e.g. the reels feed) don't rebuild
+    // on every poll. Quality/views drift constantly, so only videos, posters and requests count.
+    const sig = (d: CatalogData) => JSON.stringify([d.urls, d.posters, d.published]);
+    if (cache && sig(cache) === sig(next)) return cache;
+    cache = next;
     return cache;
   });
   return inflight;
@@ -63,13 +106,18 @@ export function useCatalog() {
   const [data, setData] = useState<CatalogData | null>(cache);
 
   useEffect(() => {
-    if (cache) return;
     let cancelled = false;
-    loadCatalog().then((d) => {
+    const push = (d: CatalogData) => {
       if (!cancelled) setData(d);
-    });
+    };
+    listeners.add(push);
+    startRefreshing();
+    if (cache) refreshCatalog(); // instant cached render, then a background check (throttled)
+    else loadCatalog().then(push);
     return () => {
       cancelled = true;
+      listeners.delete(push);
+      if (listeners.size === 0) stopRefreshing();
     };
   }, []);
 

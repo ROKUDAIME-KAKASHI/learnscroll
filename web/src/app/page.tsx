@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bell, CirclePlay, Compass, Ellipsis, Plus, Shield, Sun } from 'lucide-react';
+import { Bell, CirclePlay, Compass, Ellipsis, MessageCircle, Plus, Shield, Sun } from 'lucide-react';
 import { useApp } from '@/lib/store';
+import { NEED_ACCOUNT_EVENT, useSocial } from '@/lib/social';
+import { SocialProvider } from '@/components/SocialProvider';
 import { useShowAdminLink } from '@/lib/useAdminLink';
 import { AuthScreen } from '@/components/AuthScreen';
 import { OnboardingFlow } from '@/components/OnboardingFlow';
@@ -35,7 +37,11 @@ export default function HomePage() {
   if (!state.user.onboarded) return <OnboardingFlow />;
 
   // keyed by account, so every sign-in starts fresh on Home
-  return <AppShell key={state.user.email} />;
+  return (
+    <SocialProvider key={state.user.email}>
+      <AppShell />
+    </SocialProvider>
+  );
 }
 
 function AppShell() {
@@ -50,6 +56,15 @@ function AppShell() {
     return u && (u === ownName.trim().toLowerCase() || u === ownHandle.toLowerCase()) ? 'profile' : 'home';
   });
   const [moreOpen, setMoreOpen] = useState(false);
+  const { unread, unreadMessages, openInbox } = useSocial();
+  const anyUnread = unread + unreadMessages > 0;
+
+  // guests who try to write (comment, message) get sent to the sign-up screen
+  useEffect(() => {
+    const ask = () => setWantsAccount(true);
+    window.addEventListener(NEED_ACCOUNT_EVENT, ask);
+    return () => window.removeEventListener(NEED_ACCOUNT_EVENT, ask);
+  }, []);
 
   const showOwnProfile = useCallback(() => {
     setActiveTab('profile');
@@ -163,11 +178,26 @@ function AppShell() {
                 title={labels[key]}
               >
                 {on && <span className="absolute left-0 top-3 bottom-3 w-[3px] rounded-full bg-ls-accent" aria-hidden="true" />}
-                <span className={on && key !== 'profile' ? 'text-ls-accent' : ''}>{icon(key)}</span>
+                <span className={`relative ${on && key !== 'profile' ? 'text-ls-accent' : ''}`}>
+                  {icon(key)}
+                  {key === 'activity' && unread > 0 && <UnreadDot />}
+                </span>
                 <span className="hidden xl:inline text-[15px]">{labels[key]}</span>
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => (isGuest ? setWantsAccount(true) : openInbox())}
+            className="relative flex items-center gap-3.5 rounded-xl px-3 h-12 transition cursor-pointer text-ls-muted hover:bg-ls-hover hover:text-ls-text"
+            title="Messages"
+          >
+            <span className="relative">
+              <MessageCircle size={22} strokeWidth={1.8} />
+              {unreadMessages > 0 && <UnreadDot />}
+            </span>
+            <span className="hidden xl:inline text-[15px]">Messages</span>
+          </button>
         </div>
         <div className="mt-auto relative">
           <button
@@ -209,7 +239,7 @@ function AppShell() {
         {activeTab === 'search' && <div hidden={Boolean(viewingPerson)}><SearchView onOpenReels={openReels} /></div>}
         {activeTab === 'create' && <div hidden={Boolean(viewingPerson)}><CreateView onNeedAccount={() => setWantsAccount(true)} /></div>}
         {!viewingPerson && activeTab === 'reels' && <ReelsFeed onCreate={() => go('create')} />}
-        {activeTab === 'activity' && <div hidden={Boolean(viewingPerson)}><ProgressView onBack={() => go('home')} /></div>}
+        {activeTab === 'activity' && <div hidden={Boolean(viewingPerson)}><ProgressView onBack={() => go('home')} onOpenReels={openReels} /></div>}
         {activeTab === 'profile' && <div hidden={Boolean(viewingPerson)}><SettingsView onOpenReels={openReels} onNavigate={go} onNeedAccount={() => setWantsAccount(true)} /></div>}
       </main>
       </ProfileNavProvider>
@@ -245,7 +275,10 @@ function AppShell() {
                 aria-label={labels[key]}
                 aria-current={on ? 'page' : undefined}
               >
-                {icon(key)}
+                <span className="relative">
+                  {icon(key)}
+                  {key === 'profile' && anyUnread && <UnreadDot />}
+                </span>
                 <span className={`text-[10px] leading-none ${on ? 'font-bold' : 'font-medium'}`}>{labels[key]}</span>
               </button>
             );
@@ -254,4 +287,9 @@ function AppShell() {
       </nav>
     </div>
   );
+}
+
+/** Small "something new" dot on top of a nav icon. */
+function UnreadDot() {
+  return <span className="absolute -top-0.5 -right-1 h-2.5 w-2.5 rounded-full bg-ls-accent ring-2 ring-ls-surface" aria-label="New" />;
 }

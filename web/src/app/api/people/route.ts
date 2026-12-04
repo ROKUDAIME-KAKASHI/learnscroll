@@ -1,5 +1,6 @@
 import { getStore } from '@/lib/server/store';
 import { peopleStats } from '@/lib/server/requests';
+import { accountIdForName, nameKey, social } from '@/lib/server/social';
 
 /**
  * GET /api/people?id=u_...    -> one account's numbers
@@ -14,7 +15,12 @@ export async function GET(request: Request) {
   if (id || name) {
     const key = id || `name:${name.toLowerCase()}`;
     const me = stats.find((s) => s.key === key);
+    // account id (only for people who have one) and follower count; never anything private
+    const accountId = !id && name ? await accountIdForName(name) : null;
+    const followers = name ? await social().followerCount([...(accountId ? [accountId] : []), nameKey(name)]).catch(() => 0) : undefined;
     return Response.json({
+      accountId: accountId ?? undefined,
+      followers,
       person: me ?? { key, name, requests: 0, published: 0, collabsStarted: 0, collabsJoined: 0, contributions: 0, collabVideos: 0 },
     });
   }

@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { track } from '@/lib/engagement';
+import { syncFollow, syncLike } from '@/lib/social';
 import {
   AppState,
   Clip,
@@ -750,7 +751,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleLikeClip = useCallback((clipId: string) => {
-    track(clipId, (stateRef.current.likedClipIds ?? []).includes(clipId) ? 'unclick' : 'click');
+    const wasLiked = (stateRef.current.likedClipIds ?? []).includes(clipId);
+    track(clipId, wasLiked ? 'unclick' : 'click');
+    // tell the server (signed-in accounts only) so the lesson's creators get a notification
+    if (stateRef.current.user && !stateRef.current.user.guest) syncLike(clipId, !wasLiked);
     setState((prev) => {
       const current = prev.likedClipIds ?? [];
       const exists = current.includes(clipId);
@@ -776,6 +780,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const toggleFollowCreator = useCallback((creatorName: string) => {
     const clean = creatorName.trim();
     if (!clean) return;
+    if (stateRef.current.user && !stateRef.current.user.guest) {
+      const was = (stateRef.current.followingCreators ?? []).some((c) => c.toLowerCase() === clean.toLowerCase());
+      syncFollow(clean, !was);
+    }
     setState((prev) => {
       const current = prev.followingCreators ?? [];
       const exists = current.some((c) => c.toLowerCase() === clean.toLowerCase());

@@ -24,6 +24,7 @@ import { rankClipsByRetention, recordClipRetention } from '@/lib/retentionEngine
 import { track } from '@/lib/engagement';
 import { shareClip } from '@/lib/share';
 import { useOpenProfile } from '@/lib/profileNav';
+import { useSocial } from '@/lib/social';
 import { TopicIcon } from '@/lib/topicIcons';
 import { ReelQuiz } from '@/components/ReelQuiz';
 import { ReelCommentsSheet } from '@/components/ReelCommentsSheet';
@@ -111,7 +112,34 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
   const [selected, setSelected] = useState<string[]>(() => (typeof window === 'undefined' ? [] : readSavedTopics()));
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [active, setActive] = useState(0);
-  const [muted, setMuted] = useState(true);
+  const activeRef = useRef(0);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+  // sound is on by default; `userMuted` is the viewer's explicit choice (kept for the session).
+  // `soundBlocked` = the browser refused unmuted autoplay, so reels play muted until the first gesture.
+  const [userMuted, setUserMuted] = useState(false);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const muted = userMuted || soundBlocked;
+  const unblockedAt = useRef(0);
+  const toggleMute = useCallback(() => {
+    // the gesture that lifted the autoplay block must not also count as a mute toggle
+    if (Date.now() - unblockedAt.current < 700) return;
+    setUserMuted((m) => !m);
+  }, []);
+  useEffect(() => {
+    if (!soundBlocked) return;
+    const lift = () => {
+      unblockedAt.current = Date.now();
+      setSoundBlocked(false);
+    };
+    window.addEventListener('pointerdown', lift, true);
+    window.addEventListener('keydown', lift, true);
+    return () => {
+      window.removeEventListener('pointerdown', lift, true);
+      window.removeEventListener('keydown', lift, true);
+    };
+  }, [soundBlocked]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const cycleCounter = useRef(0);
@@ -141,9 +169,25 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
     [videoClips, activeSelection, isMixedUp],
   );
 
-  // (re)build the feed whenever the pool changes; a ?clip=<id> deep link goes first
+  // (re)build the feed when the topic choice changes; a ?clip=<id> deep link goes first.
+  // A background catalog refresh with the same topics only slots new lessons in after the current reel.
+  const builtFor = useRef<string | null>(null);
+  const selectionKey = isMixedUp ? 'all' : [...activeSelection].sort().join(',');
   useEffect(() => {
     if (!ready) return;
+    if (builtFor.current === selectionKey) {
+      setFeed((prev) => {
+        const have = new Set(prev.map((f) => f.clip.id));
+        const fresh = pool.filter((c) => !have.has(c.id));
+        if (fresh.length === 0) return prev;
+        const at = activeRef.current + 1;
+        const added = fresh.map((clip) => ({ key: `${cycleCounter.current}-${clip.id}`, clip }));
+        cycleCounter.current += 1;
+        return [...prev.slice(0, at), ...added, ...prev.slice(at)];
+      });
+      return;
+    }
+    builtFor.current = selectionKey;
     let first: Clip | undefined;
     try {
       const wanted = new URLSearchParams(window.location.search).get('clip');
@@ -157,7 +201,7 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
     setFeed(items);
     setActive(0);
     scrollerRef.current?.scrollTo({ top: 0 });
-  }, [pool, ready, videoClips]);
+  }, [pool, ready, videoClips, selectionKey]);
 
   // endless: append another shuffled cycle when getting close to the end
   const endless = pool.length >= MIN_ENDLESS;
@@ -215,7 +259,7 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
         e.preventDefault();
         goTo(active - 1);
       } else if (e.key === 'm') {
-        setMuted((m) => !m);
+        toggleMute();
       } else if (e.key === ' ') {
         e.preventDefault();
         const v = scrollerRef.current?.querySelector<HTMLVideoElement>('[data-active="true"] video');
@@ -224,7 +268,7 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, goTo, sheetOpen, openQuiz, commentClip, menuClip]);
+  }, [active, goTo, toggleMute, sheetOpen, openQuiz, commentClip, menuClip]);
 
   const toggleTopic = (id: string) => {
     setSelected((prev) => {
@@ -248,6 +292,7 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
   );
   const sourceById = useMemo(() => new Map(state.sources.map((s) => [s.id, s])), [state.sources]);
   const commentsByClip = state.commentsByClip ?? {};
+  const { commentCounts } = useSocial();
   const mixLabel = isMixedUp
     ? 'Mixed'
     : activeSelection.length === 1
@@ -315,8 +360,9 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
               muted={muted}
               liked={likedIds.has(item.clip.id)}
               reshared={resharedIds.has(item.clip.id)}
-              commentCount={(commentsByClip[item.clip.id] ?? []).length}
-              onToggleMute={() => setMuted((m) => !m)}
+              commentCount={commentCounts[item.clip.id] ?? (commentsByClip[item.clip.id] ?? []).length}
+              onToggleMute={toggleMute}
+              onSoundBlocked={() => setSoundBlocked(true)}
               onLike={() => toggleLikeClip(item.clip.id)}
               onOpenComments={() => setCommentClip(item.clip)}
               onReshare={() => {
@@ -346,6 +392,14 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
 
       {toast}
 
+      {soundBlocked && (
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-40 flex justify-center">
+          <span className="flex items-center gap-1.5 rounded-full bg-black/65 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
+            <VolumeX size={14} aria-hidden="true" /> Tap for sound
+          </span>
+        </div>
+      )}
+
       {menuClip && (
         <ActionSheet
           onClose={() => setMenuClip(null)}
@@ -358,7 +412,7 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
                 show(was ? 'Removed from saved' : 'Saved');
               },
             },
-            { label: muted ? 'Turn sound on' : 'Turn sound off', onClick: () => setMuted((m) => !m) },
+            { label: muted ? 'Turn sound on' : 'Turn sound off', onClick: () => { setSoundBlocked(false); setUserMuted(muted ? false : true); } },
             { label: 'Choose topics', onClick: () => setSheetOpen(true) },
             {
               label: 'Report',
@@ -387,6 +441,7 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
 
       {commentClip && (
         <ReelCommentsSheet
+          clipId={commentClip.id}
           clipTitle={commentClip.title}
           comments={commentsByClip[commentClip.id] ?? []}
           userDisplayName={state.user?.displayName ?? 'Learner'}
@@ -455,6 +510,7 @@ interface ReelProps {
   saved: boolean;
   commentCount: number;
   onToggleMute: () => void;
+  onSoundBlocked: () => void;
   onLike: () => void;
   onOpenComments: () => void;
   onReshare: () => void;
@@ -467,10 +523,12 @@ interface ReelProps {
 function Reel({
   feedKey, index, quiz, quizMastered, quizOpen, onOpenQuiz, onCloseQuiz, onAnswer, onNext,
   clip, poster, topic, creatorName, isOwnPost, isFollowing, onToggleFollow, isActive, isNear, muted, liked, reshared, saved, commentCount,
-  onToggleMute, onLike, onOpenComments, onReshare, onShare, onMore, onTopic, onWatched,
+  onToggleMute, onSoundBlocked, onLike, onOpenComments, onReshare, onShare, onMore, onTopic, onWatched,
 }: ReelProps) {
   const openProfile = useOpenProfile();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mutedRef = useRef(muted);
+  const onSoundBlockedRef = useRef(onSoundBlocked);
   // this reel's quiz answer: undefined = not answered yet, null = skipped
   const [picked, setPicked] = useState<number | null | undefined>(undefined);
   const quizShownRef = useRef(false);
@@ -498,8 +556,17 @@ function Reel({
       watchSecRef.current = 0;
       loopsRef.current = 0;
       quizShownRef.current = false;
-      v.play().catch(() => {});
+      v.muted = mutedRef.current;
+      v.play().catch((err: unknown) => {
+        // unmuted autoplay blocked before any user gesture: play muted and offer "Tap for sound"
+        if (!v.muted && (err as { name?: string })?.name === 'NotAllowedError') {
+          v.muted = true;
+          v.play().catch(() => {});
+          onSoundBlockedRef.current();
+        }
+      });
     } else {
+      v.muted = true;
       if (watchSecRef.current > 0.25) {
         recordClipRetention({
           clipId: clip.id,
@@ -518,8 +585,14 @@ function Reel({
   }, [isActive, isNear, clip.id, clip.topicId, clip.durationSeconds, saved]);
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.muted = muted;
-  }, [muted]);
+    mutedRef.current = muted;
+    onSoundBlockedRef.current = onSoundBlocked;
+  });
+
+  useEffect(() => {
+    // only the active reel ever has sound
+    if (videoRef.current) videoRef.current.muted = muted || !isActive;
+  }, [muted, isActive]);
 
   // press and hold = pause (like Instagram); release resumes
   const onPointerDown = () => {
@@ -597,7 +670,7 @@ function Reel({
             className="absolute inset-0 h-full w-full object-cover"
             playsInline
             loop
-            muted={muted}
+            muted={muted || !isActive}
             preload={isActive ? 'auto' : 'metadata'}
             onTimeUpdate={(e) => {
               const v = e.currentTarget;

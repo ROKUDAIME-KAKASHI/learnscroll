@@ -1,7 +1,7 @@
 'use client';
 
 import { useShowAdminLink } from '@/lib/useAdminLink';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -22,7 +22,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
-import { getCreatorName } from '@/lib/clipDiscovery';
+import { api } from '@/lib/social';
+import { getCreatorName, sortNewestFirst } from '@/lib/clipDiscovery';
 import { handleFor, useCatalog } from '@/lib/catalog';
 import { usePersonStats } from '@/lib/people';
 import { useOpenProfile } from '@/lib/profileNav';
@@ -61,6 +62,15 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
   const user = state.user!;
   const collab = usePersonStats(isGuest ? undefined : user.id, user.displayName);
   const [pwOpen, setPwOpen] = useState(false);
+  const [followers, setFollowers] = useState<number | null>(null);
+  useEffect(() => {
+    if (isGuest) return;
+    let live = true;
+    api<{ count: number }>(`/api/follows?name=${encodeURIComponent(user.displayName)}`).then((d) => live && d && setFollowers(d.count));
+    return () => {
+      live = false;
+    };
+  }, [isGuest, user.displayName]);
   const [pwCurrent, setPwCurrent] = useState('');
   const [pwNext, setPwNext] = useState('');
   const [delPassword, setDelPassword] = useState('');
@@ -86,7 +96,10 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
         )
         .map((r) => r.id),
     );
-    return clips.filter((c) => c.sourceId === 'student-request' && (mine.has(c.id) || getCreatorName(c).toLowerCase() === myName));
+    return sortNewestFirst(
+      clips.filter((c) => c.sourceId === 'student-request' && (mine.has(c.id) || getCreatorName(c).toLowerCase() === myName)),
+      published,
+    );
   }, [clips, published, myName, user.id]);
   const pick = (ids: string[]) => ids.map((id) => clipMap.get(id)).filter((c): c is Clip => Boolean(c));
   const reshares = pick(state.resharedClipIds ?? []);
@@ -243,9 +256,10 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-3 gap-2">
+        <div className={`mt-5 grid gap-2 ${followers === null ? 'grid-cols-3' : 'grid-cols-4'}`}>
           <Stat n={posts.length} label="made" />
           <Stat n={state.streak.currentStreak} label="day streak" onClick={() => onNavigate?.('activity')} />
+          {followers !== null && <Stat n={followers} label="followers" />}
           <Stat n={followingList.length} label="following" onClick={() => setFollowingOpen(true)} />
         </div>
         <div className="mt-2 grid grid-cols-3 gap-2">

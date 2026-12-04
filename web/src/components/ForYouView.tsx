@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Bell, CheckCheck, Flame, Plus, Sparkles } from 'lucide-react';
+import { Bell, CheckCheck, Flame, MessageCircle, Plus, Sparkles } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { rankAndSearchClips } from '@/lib/clipDiscovery';
 import { COMMUNITY_TOPIC, handleFor, useCatalog } from '@/lib/catalog';
@@ -10,6 +10,7 @@ import type { TabKey } from '@/lib/nav';
 import { TopicIcon } from '@/lib/topicIcons';
 import { ReelCommentsSheet } from '@/components/ReelCommentsSheet';
 import { useOpenProfile } from '@/lib/profileNav';
+import { useNeedAccount, useSocial } from '@/lib/social';
 import { Avatar } from '@/components/ui/Avatar';
 import { PostCard } from '@/components/ui/PostCard';
 import { ActionSheet } from '@/components/ui/Sheet';
@@ -38,6 +39,9 @@ export function ForYouView({ onOpenReels, onNavigate }: ForYouViewProps) {
   } = useApp();
   const { clips, posters, ready } = useCatalog();
   const { toast, show } = useToast();
+  const { unread, unreadMessages, openInbox, commentCounts } = useSocial();
+  const needAccount = useNeedAccount();
+  const isGuest = Boolean(state.user?.guest);
 
   const [mode, setMode] = useState<'for_you' | 'following'>('for_you');
   const [muted, setMuted] = useState(true);
@@ -130,8 +134,18 @@ export function ForYouView({ onOpenReels, onNavigate }: ForYouViewProps) {
               <Flame size={16} className={state.streak.currentStreak > 0 ? 'text-ls-spark fill-ls-spark/30' : 'text-ls-muted'} />
               <span className="tabular-nums">{state.streak.currentStreak}</span>
             </button>
-            <button type="button" onClick={() => onNavigate?.('activity')} className="h-9 w-9 rounded-full bg-ls-raised flex items-center justify-center cursor-pointer" aria-label="Updates">
+            <button
+              type="button"
+              onClick={() => (isGuest ? needAccount() : openInbox())}
+              className="relative h-9 w-9 rounded-full bg-ls-raised flex items-center justify-center cursor-pointer"
+              aria-label="Messages"
+            >
+              <MessageCircle size={18} />
+              {unreadMessages > 0 && <span className="absolute top-0 right-0 h-2.5 w-2.5 rounded-full bg-ls-accent ring-2 ring-ls-bg" aria-label="New" />}
+            </button>
+            <button type="button" onClick={() => onNavigate?.('activity')} className="relative h-9 w-9 rounded-full bg-ls-raised flex items-center justify-center cursor-pointer" aria-label="Updates">
               <Bell size={18} />
+              {unread > 0 && <span className="absolute top-0 right-0 h-2.5 w-2.5 rounded-full bg-ls-accent ring-2 ring-ls-bg" aria-label="New" />}
             </button>
           </div>
         </header>
@@ -245,7 +259,7 @@ export function ForYouView({ onOpenReels, onNavigate }: ForYouViewProps) {
                   watched={watchedSet.has(item.clip.id)}
                   following={followingSet.has(item.creatorName.toLowerCase())}
                   isOwn={item.creatorName.toLowerCase() === user.displayName.trim().toLowerCase()}
-                  commentCount={item.commentsCount}
+                  commentCount={commentCounts[item.clip.id] ?? item.commentsCount}
                   hasQuiz={quizClipIds.has(item.clip.id) && !masteredClipIds.has(item.clip.id)}
                   muted={muted}
                   onToggleMute={() => setMuted((m) => !m)}
@@ -335,6 +349,7 @@ export function ForYouView({ onOpenReels, onNavigate }: ForYouViewProps) {
 
       {commentClip && (
         <ReelCommentsSheet
+          clipId={commentClip.id}
           clipTitle={commentClip.title}
           comments={commentsByClip[commentClip.id] ?? []}
           userDisplayName={user.displayName}
