@@ -34,6 +34,7 @@ export async function studioInfo(list?: VideoRequestRecord[]): Promise<StudioInf
     mode: remote ? 'remote' : 'local',
     lastSeen: beat?.lastSeen,
     busyWith: fresh ? beat?.busyWith : undefined,
+    busy: fresh ? (beat?.busy ?? (beat?.busyWith ? beat.busyWith.split(',').filter(Boolean) : [])) : [],
     queueLength: all.filter((r) => r.status === 'queued').length,
     typicalBuildSec: durations.length ? Math.round(median(durations)) : DEFAULT_BUILD_SEC,
     sampleSize: durations.length,
@@ -164,6 +165,7 @@ export function publicView(r: VideoRequestRecord): VideoRequestRecord {
     contributions: r.contributions,
     startedAt: r.startedAt,
     finishedAt: r.finishedAt,
+    stage: r.status === 'in_production' ? r.stage : undefined,
     videoUrl: r.videoUrl,
     posterUrl: r.posterUrl,
   };

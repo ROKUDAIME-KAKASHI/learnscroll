@@ -8,6 +8,14 @@ export type RequestStatus =
   | 'published'
   | 'declined';
 
+/** What the studio is doing right now for a request that is being made, in order. */
+export const STUDIO_STAGES = ['script', 'animating', 'waiting_render', 'voice', 'captions', 'rendering', 'publishing'] as const;
+export type StudioStage = (typeof STUDIO_STAGES)[number];
+
+export function isStudioStage(v: unknown): v is StudioStage {
+  return typeof v === 'string' && (STUDIO_STAGES as readonly string[]).includes(v);
+}
+
 export type RequestKind = 'solo' | 'collab';
 
 export const COLLAB_PARTS = [
@@ -46,6 +54,8 @@ export interface VideoRequestRecord {
   /** timing, filled in by the studio */
   startedAt?: string;
   finishedAt?: string;
+  /** current studio step while status is in_production */
+  stage?: StudioStage;
   /** set when the video lives outside public/videos (hosted mode: blob storage) */
   videoUrl?: string;
   posterUrl?: string;
@@ -81,7 +91,10 @@ export interface StudioInfo {
   /** 'local' = the app runs on the studio machine itself, 'remote' = hosted app + studio heartbeat */
   mode: 'local' | 'remote';
   lastSeen?: string;
+  /** first busy id (older workers report only this) */
   busyWith?: string;
+  /** every request the studio is making right now */
+  busy?: string[];
   queueLength: number;
   /** typical seconds from "studio starts" to "published", from recent videos */
   typicalBuildSec: number;

@@ -17,6 +17,8 @@ import localRequests from '../../../scripts/requests/requests.json';
 export interface StudioBeat {
   lastSeen: string;
   busyWith?: string;
+  /** all requests being made at once (busyWith is the comma-joined form for older readers) */
+  busy?: string[];
 }
 
 export interface Store {

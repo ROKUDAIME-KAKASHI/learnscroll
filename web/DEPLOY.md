@@ -68,6 +68,23 @@ $env:BLOB_READ_WRITE_TOKEN = "<blob token>"
 
 Leave it running. Stop it with Ctrl+C; anything not started stays in the queue.
 
+How the worker builds videos:
+
+- **Parallel jobs**: up to 2 requests at once (`--parallel N` or `LS_STUDIO_PARALLEL`, 1 to 3). Scripts and
+  animations run side by side, but only one render runs at a time (a lock file in
+  `web/scripts/requests/.render.lock`), so a finished animation waits for the render slot.
+- **Two agent runs per job**: the script (only if the brief has no complete 7-scene script) on a faster model,
+  then animations + check + preview + render on the default model. `LS_SCRIPT_MODEL` (default
+  `gemini-4-hydrogen-medium` for agy, `sonnet` for claude) and `LS_BUILD_MODEL` (default: the CLI's own) override
+  them; if the script run fails, the build run writes the script too. `--timeout` (default 1500 s) covers both runs.
+- **Progress shown in the app**: Writing the script, Building animations, Waiting for the render slot,
+  Recording the voice, Timing captions, Rendering the video, Publishing. The worker writes
+  `web/scripts/requests/progress/<clip-id>.json` and reports changes every ~3 s (`POST /api/studio/jobs`
+  `{action: "progress", id, stage}`; the app ignores it unless the request is in production).
+- The heartbeat now lists every busy request (`busy: string[]`, plus the old comma-joined `busyWith`), so deploy the
+  app before running a new worker against it (an old app ignores progress calls with "unknown action", which the
+  worker only logs).
+
 ## Local mode (no hosting)
 
 With no `DATABASE_URL` / `STUDIO_TOKEN`, everything works as before on the studio PC: data lives in

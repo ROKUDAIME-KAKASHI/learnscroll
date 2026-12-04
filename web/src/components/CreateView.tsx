@@ -5,7 +5,7 @@ import { Check, ChevronRight, Clapperboard, FileText, Loader2, Sparkles, Users, 
 import { useApp } from '@/lib/store';
 import { checkSimpleRequest, TOPIC_THEME, type SimpleRequestDraft } from '@/lib/scriptCheck';
 import type { PublicRequest, StudioInfo } from '@/lib/requestTypes';
-import { STATUS_DOT, STATUS_LABEL, approx, statusDetail, useNow, useStudio } from '@/lib/studio';
+import { STAGE_STEP, STAGE_STEPS, STATUS_DOT, STATUS_LABEL, approx, statusDetail, useNow, useStudio } from '@/lib/studio';
 import { TopicIcon } from '@/lib/topicIcons';
 import { Avatar } from '@/components/ui/Avatar';
 import { Sheet } from '@/components/ui/Sheet';
@@ -108,6 +108,7 @@ export function StudioBanner({ studio }: { studio: StudioInfo | null }) {
 /** One request with its live status line (ticks every second while it is being made). */
 export function RequestRow({ r, studio }: { r: MyRequest; studio: StudioInfo | null }) {
   const now = useNow(r.status === 'in_production');
+  const stage = r.status === 'in_production' ? r.stage : undefined;
   return (
     <li className="flex items-center gap-3 py-2.5">
       <span className="h-11 w-11 rounded-[14px] bg-ls-raised flex items-center justify-center shrink-0">
@@ -120,6 +121,16 @@ export function RequestRow({ r, studio }: { r: MyRequest; studio: StudioInfo | n
           <span className="font-semibold text-ls-text shrink-0">{STATUS_LABEL[r.status]}</span>
           <span className="truncate tabular-nums">· {statusDetail(r, studio, now)}</span>
         </p>
+        {stage && (
+          <p className="mt-1 flex items-center gap-1.5 text-[11px] text-ls-faint">
+            <span className="flex gap-0.5" aria-hidden>
+              {Array.from({ length: STAGE_STEPS }, (_, i) => (
+                <span key={i} className={`h-1 w-3.5 rounded-full ${i < STAGE_STEP[stage] ? 'bg-ls-accent' : 'bg-ls-line'}`} />
+              ))}
+            </span>
+            Step {STAGE_STEP[stage]} of {STAGE_STEPS}
+          </p>
+        )}
       </div>
     </li>
   );

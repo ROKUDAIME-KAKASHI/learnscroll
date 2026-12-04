@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { PublicRequest, RequestStatus, StudioInfo } from '@/lib/requestTypes';
+import type { PublicRequest, RequestStatus, StudioInfo, StudioStage } from '@/lib/requestTypes';
 
 /** Polls the studio status (online/offline, queue, typical build time) while mounted. */
 export function useStudio(intervalMs = 20000): StudioInfo | null {
@@ -70,6 +70,28 @@ export const STATUS_DOT: Record<RequestStatus, string> = {
   declined: 'bg-ls-danger',
 };
 
+export const STAGE_LABEL: Record<StudioStage, string> = {
+  script: 'Writing the script',
+  animating: 'Building animations',
+  waiting_render: 'Waiting for the render slot',
+  voice: 'Recording the voice',
+  captions: 'Timing captions',
+  rendering: 'Rendering the video',
+  publishing: 'Publishing',
+};
+
+/** 1-based step shown as "Step n of 6" (waiting for the render slot counts as part of the animation step). */
+export const STAGE_STEP: Record<StudioStage, number> = {
+  script: 1,
+  animating: 2,
+  waiting_render: 2,
+  voice: 3,
+  captions: 4,
+  rendering: 5,
+  publishing: 6,
+};
+export const STAGE_STEPS = 6;
+
 /** One-line progress text for a request, including the live "being made" timer. */
 export function statusDetail(r: PublicRequest, studio: StudioInfo | null, now: number): string {
   switch (r.status) {
@@ -84,7 +106,8 @@ export function statusDetail(r: PublicRequest, studio: StudioInfo | null, now: n
       const elapsed = r.startedAt ? (now - new Date(r.startedAt).getTime()) / 1000 : 0;
       const typical = studio?.typicalBuildSec ?? 900;
       const left = typical - elapsed;
-      return `${clock(elapsed)} so far. ${left > 45 ? `${approx(left)} left` : 'Almost done'}`;
+      const timing = `${clock(elapsed)} so far. ${left > 45 ? `${approx(left)} left` : 'Almost done'}`;
+      return r.stage ? `${STAGE_LABEL[r.stage]} · ${clock(elapsed)}. ${left > 45 ? `${approx(left)} left` : 'Almost done'}` : timing;
     }
     case 'published': {
       const took = r.startedAt && r.finishedAt ? (new Date(r.finishedAt).getTime() - new Date(r.startedAt).getTime()) / 1000 : 0;

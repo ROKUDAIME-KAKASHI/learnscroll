@@ -13,13 +13,22 @@ engine/scripting/director.py, so each video follows its own script shot by shot.
     .venv\\Scripts\\python.exe scripts\\render_script_episodes.py --file my_scripts.md --check --all
 """
 import argparse
+import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
 import sys
+import threading
+import time
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -49,28 +58,157 @@ def pack_files(file: str | None = None, pack: str | None = None) -> list[Path]:
     return [f for f in sorted(SCRIPTS_DIR.glob("*_scripts.md")) if not pack or f.name.startswith(pack)]
 
 
-def set_request_status(clip_id: str, status: str, note: str = "") -> bool:
-    """Update a student request's status (shown to the student in the app's Create tab)."""
-    index_file = REQUESTS_DIR / "requests.json"
-    if not index_file.exists():
+# ---------------------------------------------------------------- locks and progress stages
+
+# What the studio is doing for a clip, in order (the app shows these; see web/src/lib/requestTypes.ts).
+STAGES = ("script", "animating", "waiting_render", "voice", "captions", "rendering", "publishing")
+PROGRESS_DIR = REQUESTS_DIR / "progress"
+RENDER_LOCK_FILE = REQUESTS_DIR / ".render.lock"
+INDEX_LOCK_FILE = REQUESTS_DIR / ".index.lock"
+_INDEX_THREAD_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def file_lock(path: Path, poll: float = 0.5, on_wait=None):
+    """Exclusive cross-process (and cross-thread) lock on `path`; blocks by polling until it is free.
+
+    Uses msvcrt.locking on Windows and fcntl.flock elsewhere. Both conflict between separate file
+    handles, so two threads in one process contend exactly like two processes. The lock dies with the
+    process, so a crashed worker never leaves it held. `on_wait()` is called once when we have to wait.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(path, "a+b")
+    waited = False
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if not waited:
+                    waited = True
+                    if on_wait:
+                        on_wait()
+                time.sleep(poll)
+        try:
+            yield
+        finally:
+            try:
+                if os.name == "nt":
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        fh.close()
+
+
+def write_stage(clip_id: str, stage: str) -> None:
+    """Record a clip's current stage in web/scripts/requests/progress/<clip-id>.json ({stage, at})."""
+    if stage not in STAGES:
+        return
+    PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = PROGRESS_DIR / f"{clip_id}.json"
+    tmp = dest.with_name(f"{clip_id}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps({"stage": stage, "at": time.time()}), encoding="utf-8")
+    for _ in range(5):  # a reader may hold the file for a moment on Windows
+        try:
+            os.replace(tmp, dest)
+            return
+        except OSError:
+            time.sleep(0.05)
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+
+
+def read_stage(clip_id: str) -> str | None:
+    """The clip's last recorded stage, or None (missing/corrupt/unknown file)."""
+    try:
+        stage = json.loads((PROGRESS_DIR / f"{clip_id}.json").read_text(encoding="utf-8")).get("stage")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return stage if stage in STAGES else None
+
+
+def clear_stage(clip_id: str) -> None:
+    try:
+        (PROGRESS_DIR / f"{clip_id}.json").unlink()
+    except OSError:
+        pass
+
+
+_PIPELINE_STAGE = re.compile(r"^\s*\[(\d+)(?:[a-z]|-\d+)?\]")
+
+
+def stage_for_pipeline_message(msg: str) -> str | None:
+    """Map a run_pipeline progress message ('[7] Generating local voiceover...') to a stage.
+
+    Steps: 7/8/8b voice + music + sfx -> voice; 9 subtitles -> captions; 6 (HyperFrames/Pillow render),
+    10 assembly, 11-12 quality check -> rendering. Anything else (plain log lines) -> None.
+    """
+    m = _PIPELINE_STAGE.match(str(msg))
+    if not m:
+        return None
+    return {"7": "voice", "8": "voice", "9": "captions", "6": "rendering", "10": "rendering", "11": "rendering"}.get(m.group(1))
+
+
+def set_request_stage(clip_id: str, stage: str) -> bool:
+    """Local mode: show the clip's current stage in requests.json (only while it is in_production)."""
+    if stage not in STAGES:
         return False
-    index = json.loads(index_file.read_text(encoding="utf-8"))
-    hit = False
-    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    for rec in index:
-        if rec.get("id") == clip_id:
-            if status == "in_production" and rec.get("status") != "in_production":
-                rec["startedAt"] = now  # the app's "being made" timer and build-time estimate use these
-                rec.pop("finishedAt", None)
-            if status in ("published", "declined") and not rec.get("finishedAt"):
-                rec["finishedAt"] = now
-            rec["status"] = status
-            if note:
-                rec["note"] = note[:120]
-            hit = True
-    if hit:
-        index_file.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
-    return hit
+    index_file = REQUESTS_DIR / "requests.json"
+    with _INDEX_THREAD_LOCK, file_lock(INDEX_LOCK_FILE, poll=0.1):
+        if not index_file.exists():
+            return False
+        index = json.loads(index_file.read_text(encoding="utf-8"))
+        hit = False
+        for rec in index:
+            if rec.get("id") == clip_id and rec.get("status") == "in_production" and rec.get("stage") != stage:
+                rec["stage"] = stage
+                hit = True
+        if hit:
+            index_file.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+        return hit
+
+
+def set_request_status(clip_id: str, status: str, note: str = "") -> bool:
+    """Update a student request's status (shown to the student in the app's Create tab).
+
+    Read-modify-write on requests.json is serialized with a thread lock and a cross-process file lock,
+    because several worker threads and the agent's own `--set-status` calls can write it at once.
+    """
+    index_file = REQUESTS_DIR / "requests.json"
+    with _INDEX_THREAD_LOCK, file_lock(INDEX_LOCK_FILE, poll=0.1):
+        if not index_file.exists():
+            return False
+        index = json.loads(index_file.read_text(encoding="utf-8"))
+        hit = False
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        for rec in index:
+            if rec.get("id") == clip_id:
+                if status == "in_production" and rec.get("status") != "in_production":
+                    rec["startedAt"] = now  # the app's "being made" timer and build-time estimate use these
+                    rec.pop("finishedAt", None)
+                    rec.pop("stage", None)
+                if status in ("published", "declined") and not rec.get("finishedAt"):
+                    rec["finishedAt"] = now
+                if status != "in_production":
+                    rec.pop("stage", None)  # a stage only means something while it is being made
+                rec["status"] = status
+                if note:
+                    rec["note"] = note[:120]
+                hit = True
+        if hit:
+            index_file.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+        return hit
 
 
 def load(files: list[Path]):
@@ -264,8 +402,18 @@ def main():
         voice = None  # the theme's narrator persona picks the voice (engine/voice/personas.py)
         proj = build_project_from_episode(ep, voice=persona_for(cid).voice)
         print(f"\n=== {cid}: {ep.title} ===", flush=True)
-        res = run_pipeline(topic=ep.title, voice=voice, project=proj, slug=cid, engine=args.engine,
-                           progress_cb=lambda m: print(m, flush=True))
+        def on_progress(m: str, _cid: str = cid) -> None:
+            print(m, flush=True)
+            stage = stage_for_pipeline_message(m)
+            if stage:
+                write_stage(_cid, stage)
+
+        # One render at a time across all workers/jobs (voice + captions + HyperFrames use the CPU hard);
+        # scripts and animations for other jobs keep going while this waits.
+        with file_lock(RENDER_LOCK_FILE, on_wait=lambda _cid=cid: (write_stage(_cid, "waiting_render"),
+                                                                  print(f"{_cid}: waiting for the render slot...", flush=True))):
+            res = run_pipeline(topic=ep.title, voice=voice, project=proj, slug=cid, engine=args.engine,
+                               progress_cb=on_progress)
         print(json.dumps(res["qc"], indent=2))
         print(f"video: {res['mp4_path']}")
         if args.copy_to_web:

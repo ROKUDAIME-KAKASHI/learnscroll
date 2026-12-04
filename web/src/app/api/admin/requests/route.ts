@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   if (!rec) return Response.json({ error: 'not found' }, { status: 404 });
 
   if (b.action === 'approve' || b.action === 'requeue') {
-    const saved = await store.updateRequest(id, { status: 'queued', note: undefined, startedAt: undefined, finishedAt: undefined });
+    const saved = await store.updateRequest(id, { status: 'queued', note: undefined, startedAt: undefined, finishedAt: undefined, stage: undefined });
     triggerRequestWorker();
     return Response.json({ request: saved });
   }
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   }
   if (b.action === 'decline') {
     const note = typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 120) : 'Not a fit for LearnScroll right now.';
-    const saved = await store.updateRequest(id, { status: 'declined', note, finishedAt: new Date().toISOString() });
+    const saved = await store.updateRequest(id, { status: 'declined', note, finishedAt: new Date().toISOString(), stage: undefined });
     return Response.json({ request: saved });
   }
   return Response.json({ error: 'unknown action' }, { status: 400 });

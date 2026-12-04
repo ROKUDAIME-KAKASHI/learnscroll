@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const engineDir = path.resolve(webDir, "..", "free-explainer-engine");
 const isWin = process.platform === "win32";
-const STUDIO_KEYS = ["LS_STUDIO_URL", "STUDIO_TOKEN", "BLOB_READ_WRITE_TOKEN"];
+// Optional worker tuning, also read from .env.studio: LS_STUDIO_PARALLEL (jobs at once, 1-3),
+// LS_SCRIPT_MODEL / LS_BUILD_MODEL (model names for the script and build agent runs).
+const STUDIO_KEYS = ["LS_STUDIO_URL", "STUDIO_TOKEN", "BLOB_READ_WRITE_TOKEN", "LS_STUDIO_PARALLEL", "LS_SCRIPT_MODEL", "LS_BUILD_MODEL"];
 
 function parseEnvFile(file) {
   const out = {};
@@ -93,9 +95,10 @@ function pipeLines(stream, out) {
 
 let restarts = 0;
 function startWorker() {
+  const parallelArgs = /^\d+$/.test(studio.LS_STUDIO_PARALLEL ?? "") ? ["--parallel", studio.LS_STUDIO_PARALLEL] : [];
   worker = spawn(
     python,
-    [path.join("scripts", "watch_requests.py"), "--remote", studio.LS_STUDIO_URL],
+    [path.join("scripts", "watch_requests.py"), "--remote", studio.LS_STUDIO_URL, ...parallelArgs],
     {
       cwd: engineDir,
       env: { ...process.env, ...studio, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
