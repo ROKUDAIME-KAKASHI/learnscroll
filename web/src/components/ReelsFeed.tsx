@@ -23,6 +23,7 @@ import { COMMUNITY_TOPIC, narratorFor, useCatalog } from '@/lib/catalog';
 import { rankClipsByRetention, recordClipRetention } from '@/lib/retentionEngine';
 import { track } from '@/lib/engagement';
 import { shareClip } from '@/lib/share';
+import { useOpenProfile } from '@/lib/profileNav';
 import { TopicIcon } from '@/lib/topicIcons';
 import { ReelQuiz } from '@/components/ReelQuiz';
 import { ReelCommentsSheet } from '@/components/ReelCommentsSheet';
@@ -468,6 +469,7 @@ function Reel({
   clip, poster, topic, creatorName, isOwnPost, isFollowing, onToggleFollow, isActive, isNear, muted, liked, reshared, saved, commentCount,
   onToggleMute, onLike, onOpenComments, onReshare, onShare, onMore, onTopic, onWatched,
 }: ReelProps) {
+  const openProfile = useOpenProfile();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // this reel's quiz answer: undefined = not answered yet, null = skipped
   const [picked, setPicked] = useState<number | null | undefined>(undefined);
@@ -674,9 +676,13 @@ function Reel({
           {expanded && (
             <div className="pointer-events-none mt-1 text-xs text-ls-text/75">
               {(clip.coCreators ?? []).length > 0 && (
-                <div className="truncate">
+                <button
+                  type="button"
+                  onClick={() => openProfile(clip.coCreators![0], { fromClipId: clip.id })}
+                  className="pointer-events-auto block max-w-full truncate text-left cursor-pointer"
+                >
                   With {clip.coCreators!.length === 1 ? clip.coCreators![0] : `${clip.coCreators![0]} and ${clip.coCreators!.length - 1} more`}
-                </div>
+                </button>
               )}
               <div className="flex items-center gap-1 text-ls-text/70">
                 <Mic size={11} aria-hidden="true" /> Narrated by {narratorFor(clip.id)}
@@ -694,10 +700,15 @@ function Reel({
               <TopicIcon name={topic?.icon ?? 'Sparkles'} className="h-3 w-3 shrink-0" />
               <span className="truncate">{topic?.name ?? 'Mixed'}</span>
             </button>
-            <span className="pointer-events-auto flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openProfile(creatorName, { fromClipId: clip.id })}
+              className="pointer-events-auto flex min-w-0 items-center gap-1.5 cursor-pointer text-left"
+              aria-label={`Open ${creatorName}'s profile`}
+            >
               <Avatar name={creatorName} size={22} />
               <span className="min-w-0 truncate text-xs font-semibold">{creatorName}</span>
-            </span>
+            </button>
             {!isOwnPost && (
               <button
                 type="button"

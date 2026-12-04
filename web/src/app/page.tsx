@@ -12,10 +12,13 @@ import { SearchView } from '@/components/SearchView';
 import { ReelsFeed } from '@/components/ReelsFeed';
 import { ProgressView } from '@/components/ProgressView';
 import { SettingsView } from '@/components/SettingsView';
+import { PersonProfileView } from '@/components/PersonProfileView';
 import { CreateView } from '@/components/CreateView';
 import { Avatar } from '@/components/ui/Avatar';
 import { AppMark, Wordmark } from '@/components/ui/Wordmark';
 import type { TabKey } from '@/lib/nav';
+import { ProfileNavProvider, readProfileParam, useProfileNavController } from '@/lib/profileNav';
+import { handleFor } from '@/lib/catalog';
 
 export default function HomePage() {
   const { state, hydrated } = useApp();
@@ -39,10 +42,25 @@ function AppShell() {
   const { state, isGuest } = useApp();
   const showAdmin = useShowAdminLink();
   const [wantsAccount, setWantsAccount] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const ownName = state.user?.displayName || 'Learner';
+  const ownHandle = (state.user?.username?.trim() || handleFor(ownName)).replace(/^@+/, '');
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    // a ?u=<own name or handle> deep link lands on your own profile tab
+    const u = readProfileParam()?.toLowerCase();
+    return u && (u === ownName.trim().toLowerCase() || u === ownHandle.toLowerCase()) ? 'profile' : 'home';
+  });
   const [moreOpen, setMoreOpen] = useState(false);
 
+  const showOwnProfile = useCallback(() => {
+    setActiveTab('profile');
+    setMoreOpen(false);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+  }, []);
+  const profileNav = useProfileNavController({ ownName, ownHandle, onOwn: showOwnProfile });
+  const { viewing: viewingPerson, back: closeProfile, clear: clearProfile } = profileNav;
+
   const go = useCallback((tab: TabKey) => {
+    clearProfile();
     setActiveTab(tab);
     setMoreOpen(false);
     if (typeof window !== 'undefined') {
@@ -54,9 +72,10 @@ function AppShell() {
         window.history.replaceState({}, '', url.toString());
       }
     }
-  }, []);
+  }, [clearProfile]);
 
   const openReels = useCallback((clipId?: string) => {
+    clearProfile();
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       if (clipId) url.searchParams.set('clip', clipId);
@@ -64,10 +83,10 @@ function AppShell() {
       window.history.replaceState({}, '', url.toString());
     }
     setActiveTab('reels');
-  }, []);
+  }, [clearProfile]);
 
-  const name = state.user?.displayName || 'Learner';
-  const isReels = activeTab === 'reels';
+  const name = ownName;
+  const isReels = activeTab === 'reels' && !viewingPerson;
 
   if (wantsAccount && isGuest) {
     return (
@@ -183,14 +202,17 @@ function AppShell() {
         </div>
       </nav>
 
+      <ProfileNavProvider value={profileNav.value}>
       <main className={`md:ml-[76px] xl:ml-[232px] ${isReels ? 'h-[calc(100dvh-84px)] md:h-dvh overflow-hidden' : 'pb-[100px] md:pb-0'}`}>
-        {activeTab === 'home' && <ForYouView onOpenReels={openReels} onNavigate={go} />}
-        {activeTab === 'search' && <SearchView onOpenReels={openReels} />}
-        {activeTab === 'create' && <CreateView onNeedAccount={() => setWantsAccount(true)} />}
-        {activeTab === 'reels' && <ReelsFeed onCreate={() => go('create')} />}
-        {activeTab === 'activity' && <ProgressView onBack={() => go('home')} />}
-        {activeTab === 'profile' && <SettingsView onOpenReels={openReels} onNavigate={go} onNeedAccount={() => setWantsAccount(true)} />}
+        {viewingPerson && <PersonProfileView key={viewingPerson.toLowerCase()} name={viewingPerson} onBack={closeProfile} onOpenReels={openReels} />}
+        {activeTab === 'home' && <div hidden={Boolean(viewingPerson)}><ForYouView onOpenReels={openReels} onNavigate={go} /></div>}
+        {activeTab === 'search' && <div hidden={Boolean(viewingPerson)}><SearchView onOpenReels={openReels} /></div>}
+        {activeTab === 'create' && <div hidden={Boolean(viewingPerson)}><CreateView onNeedAccount={() => setWantsAccount(true)} /></div>}
+        {!viewingPerson && activeTab === 'reels' && <ReelsFeed onCreate={() => go('create')} />}
+        {activeTab === 'activity' && <div hidden={Boolean(viewingPerson)}><ProgressView onBack={() => go('home')} /></div>}
+        {activeTab === 'profile' && <div hidden={Boolean(viewingPerson)}><SettingsView onOpenReels={openReels} onNavigate={go} onNeedAccount={() => setWantsAccount(true)} /></div>}
       </main>
+      </ProfileNavProvider>
 
       {/* Phone: floating dock with labels and a raised Create button */}
       <nav

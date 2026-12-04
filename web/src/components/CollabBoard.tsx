@@ -7,6 +7,7 @@ import { TOPIC_THEME } from '@/lib/scriptCheck';
 import { COLLAB_PARTS, creditsFor, type CollabPart, type PublicRequest } from '@/lib/requestTypes';
 import { STATUS_DOT, STATUS_LABEL, statusDetail, useNow, useStudio } from '@/lib/studio';
 import { timeAgo } from '@/lib/catalog';
+import { useOpenProfile } from '@/lib/profileNav';
 import { TopicIcon } from '@/lib/topicIcons';
 import { Avatar } from '@/components/ui/Avatar';
 import { Sheet } from '@/components/ui/Sheet';
@@ -324,6 +325,7 @@ function CollabSheet({
   onClose: () => void;
   onChange: (c: PublicRequest, msg?: string) => void;
 }) {
+  const openProfile = useOpenProfile();
   const [part, setPart] = useState<CollabPart>('hook');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -388,9 +390,11 @@ function CollabSheet({
                   <ul className="mt-1.5 space-y-2">
                     {items.map((c) => (
                       <li key={`${c.name}-${c.at}`} className="flex gap-2.5">
-                        <Avatar name={c.name} size={26} />
+                        <button type="button" onClick={() => { onClose(); openProfile(c.name); }} className="shrink-0 self-start cursor-pointer" aria-label={`Open ${c.name}'s profile`}>
+                          <Avatar name={c.name} size={26} />
+                        </button>
                         <div className="min-w-0 text-sm">
-                          <span className="font-semibold">{c.name}</span>
+                          <button type="button" onClick={() => { onClose(); openProfile(c.name); }} className="font-semibold cursor-pointer">{c.name}</button>
                           <span className="text-ls-faint"> · {timeAgo(c.at)}</span>
                           <p className="leading-snug text-ls-text/90 break-words">{c.text}</p>
                         </div>

@@ -6,6 +6,7 @@ import { useApp } from '@/lib/store';
 import { rankAndSearchClips } from '@/lib/clipDiscovery';
 import { COMMUNITY_TOPIC, handleFor, useCatalog } from '@/lib/catalog';
 import { usePeople } from '@/lib/people';
+import { useOpenProfile } from '@/lib/profileNav';
 import { TopicIcon } from '@/lib/topicIcons';
 import { Avatar } from '@/components/ui/Avatar';
 import { ClipTile } from '@/components/ui/ClipTile';
@@ -23,6 +24,7 @@ export function SearchView({ onOpenReels }: SearchViewProps) {
   const { state, topics, toggleFollowCreator } = useApp();
   const { clips, posters, ready, quality } = useCatalog();
   const people = usePeople();
+  const openProfile = useOpenProfile();
   const { toast, show } = useToast();
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
@@ -210,6 +212,7 @@ export function SearchView({ onOpenReels }: SearchViewProps) {
                 const isFollowing = followingSet.has(name.toLowerCase());
                 return (
                   <li key={name} className="flex items-center gap-3 px-4 py-2">
+                    <button type="button" onClick={() => openProfile(name)} className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer" aria-label={`Open ${name}'s profile`}>
                     <Avatar name={name} size={44} />
                     <div className="min-w-0 flex-1 leading-tight">
                       <p className="text-sm font-semibold truncate">{name}</p>
@@ -227,6 +230,7 @@ export function SearchView({ onOpenReels }: SearchViewProps) {
                         )}
                       </p>
                     </div>
+                    </button>
                     <button
                       type="button"
                       onClick={() => follow(name)}

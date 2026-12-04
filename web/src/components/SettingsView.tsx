@@ -25,10 +25,12 @@ import { useApp } from '@/lib/store';
 import { getCreatorName } from '@/lib/clipDiscovery';
 import { handleFor, useCatalog } from '@/lib/catalog';
 import { usePersonStats } from '@/lib/people';
+import { useOpenProfile } from '@/lib/profileNav';
 import type { TabKey } from '@/lib/nav';
 import { TopicIcon } from '@/lib/topicIcons';
 import { Avatar } from '@/components/ui/Avatar';
 import { ClipTile } from '@/components/ui/ClipTile';
+import { ProfileButton, Stat } from '@/components/ui/ProfileBits';
 import { Sheet } from '@/components/ui/Sheet';
 import { useToast } from '@/components/ui/Toast';
 import type { Clip, TopicLevel, UserTopic } from '@/types/learnscroll';
@@ -47,6 +49,7 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
   const showAdmin = useShowAdminLink();
   const { clips, posters, published } = useCatalog();
   const { toast, show } = useToast();
+  const openProfile = useOpenProfile();
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [editOpen, setEditOpen] = useState(false);
@@ -333,11 +336,21 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
             <ul className="py-2">
               {followingList.map((name) => (
                 <li key={name} className="flex items-center gap-3 px-4 py-2">
-                  <Avatar name={name} size={44} />
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <p className="text-sm font-semibold truncate">{handleFor(name)}</p>
-                    <p className="text-sm text-ls-muted truncate">{name}</p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowingOpen(false);
+                      openProfile(name);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+                    aria-label={`Open ${name}'s profile`}
+                  >
+                    <Avatar name={name} size={44} />
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <p className="text-sm font-semibold truncate">{handleFor(name)}</p>
+                      <p className="text-sm text-ls-muted truncate">{name}</p>
+                    </div>
+                  </button>
                   <ProfileButton onClick={() => toggleFollowCreator(name)}>Following</ProfileButton>
                 </li>
               ))}
@@ -525,32 +538,6 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
 }
 
 const inputCls = 'w-full rounded-lg bg-ls-bg border border-white/15 px-3 py-2.5 text-sm outline-none focus:border-white/40';
-
-function Stat({ n, label, onClick }: { n: number; label: string; onClick?: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={!onClick}
-      className="rounded-2xl bg-ls-raised px-3 py-3 text-left cursor-pointer disabled:cursor-default enabled:hover:bg-[#262a35]"
-    >
-      <span className="block font-display text-2xl font-extrabold tabular-nums leading-none">{n}</span>
-      <span className="mt-1 block text-xs text-ls-muted">{label}</span>
-    </button>
-  );
-}
-
-function ProfileButton({ onClick, children, wide = false }: { onClick: () => void; children: React.ReactNode; wide?: boolean }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`h-9 px-4 rounded-full bg-ls-raised hover:bg-[#262a35] text-sm font-semibold cursor-pointer ${wide ? 'w-full' : ''}`}
-    >
-      {children}
-    </button>
-  );
-}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (

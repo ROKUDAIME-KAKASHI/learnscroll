@@ -9,6 +9,7 @@ import { shareClip } from '@/lib/share';
 import type { TabKey } from '@/lib/nav';
 import { TopicIcon } from '@/lib/topicIcons';
 import { ReelCommentsSheet } from '@/components/ReelCommentsSheet';
+import { useOpenProfile } from '@/lib/profileNav';
 import { Avatar } from '@/components/ui/Avatar';
 import { PostCard } from '@/components/ui/PostCard';
 import { ActionSheet } from '@/components/ui/Sheet';
@@ -23,6 +24,7 @@ interface ForYouViewProps {
 
 /** Today: topic decks on top, then a finite stack of lesson cards that ends with "Today's set is done". */
 export function ForYouView({ onOpenReels, onNavigate }: ForYouViewProps) {
+  const openProfile = useOpenProfile();
   const {
     state,
     topics,
@@ -299,11 +301,13 @@ export function ForYouView({ onOpenReels, onNavigate }: ForYouViewProps) {
             <ul className="mt-3 space-y-3">
               {suggestions.map(([name, count]) => (
                 <li key={name} className="flex items-center gap-3">
-                  <Avatar name={name} size={38} />
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <p className="text-sm font-semibold truncate">{name}</p>
-                    <p className="text-xs text-ls-muted">{count} lesson{count === 1 ? '' : 's'}</p>
-                  </div>
+                  <button type="button" onClick={() => openProfile(name)} className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer" aria-label={`Open ${name}'s profile`}>
+                    <Avatar name={name} size={38} />
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <p className="text-sm font-semibold truncate">{name}</p>
+                      <p className="text-xs text-ls-muted">{count} lesson{count === 1 ? '' : 's'}</p>
+                    </div>
+                  </button>
                   <button type="button" onClick={() => follow(name)} className="h-8 px-3 rounded-full border border-ls-accent/60 text-ls-accent text-xs font-semibold hover:bg-ls-accent/10 cursor-pointer">
                     Follow
                   </button>

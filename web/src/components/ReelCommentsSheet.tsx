@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Lightbulb, MessagesSquare, SendHorizontal } from 'lucide-react';
 import { timeAgo } from '@/lib/catalog';
+import { useOpenProfile } from '@/lib/profileNav';
 import { Avatar } from '@/components/ui/Avatar';
 import { Sheet } from '@/components/ui/Sheet';
 import type { ReelComment } from '@/types/learnscroll';
@@ -26,6 +27,11 @@ export function ReelCommentsSheet({
   onClose,
 }: ReelCommentsSheetProps) {
   const [draft, setDraft] = useState('');
+  const openProfile = useOpenProfile();
+  const openAuthor = (name: string) => {
+    onClose();
+    openProfile(name);
+  };
 
   const submit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -71,10 +77,12 @@ export function ReelCommentsSheet({
         <ul className="px-4 py-3 space-y-5">
           {comments.map((c) => (
             <li key={c.id} className="flex items-start gap-3">
-              <Avatar name={c.authorName} size={34} />
+              <button type="button" onClick={() => openAuthor(c.authorName)} className="shrink-0 cursor-pointer" aria-label={`Open ${c.authorName}'s profile`}>
+                <Avatar name={c.authorName} size={34} />
+              </button>
               <div className="flex-1 min-w-0 text-sm">
                 <p className="text-xs">
-                  <span className="font-semibold">{c.authorHandle}</span>
+                  <button type="button" onClick={() => openAuthor(c.authorName)} className="font-semibold cursor-pointer">{c.authorHandle}</button>
                   <span className="ml-2 text-ls-muted">{timeAgo(c.createdAt)}</span>
                 </p>
                 <p className="mt-0.5 leading-snug break-words">{c.text}</p>
