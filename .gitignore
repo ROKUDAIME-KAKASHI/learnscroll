@@ -37,3 +37,7 @@ desktop.ini
 
 # downloaded AI models and their logs (fetched again by setup.ps1)
 free-explainer-engine/models/
+
+.vercel
+.env*
+!.env.example
