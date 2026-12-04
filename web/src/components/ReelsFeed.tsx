@@ -661,44 +661,48 @@ function Reel({
 
         {/* caption block */}
         <div
-          className={`absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-gradient-to-t from-ls-bg/95 via-ls-bg/40 to-transparent pt-20 pb-5 pl-4 pr-20 transition-opacity ${held ? 'opacity-0' : ''}`}
+          className={`absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-gradient-to-t from-ls-bg/95 via-ls-bg/40 to-transparent pt-10 pb-3 pl-4 pr-14 transition-opacity ${held ? 'opacity-0' : ''}`}
         >
           <button
             type="button"
-            onClick={onTopic}
-            className="pointer-events-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-bold text-ls-ink cursor-pointer"
-            style={{ background: accent }}
-            aria-label={`Topic: ${topic?.name ?? 'Mixed'}. Choose topics`}
-          >
-            <TopicIcon name={topic?.icon ?? 'Sparkles'} className="h-3.5 w-3.5" />
-            {topic?.name ?? 'Mixed'}
-          </button>
-          <button
-            type="button"
             onClick={() => setExpanded((x) => !x)}
-            className={`pointer-events-auto mt-2 block text-left font-display text-[19px] font-bold leading-snug tracking-[-0.01em] cursor-pointer ${expanded ? '' : 'line-clamp-2'}`}
+            className={`pointer-events-auto block text-left font-display text-[15px] font-bold leading-snug tracking-[-0.01em] cursor-pointer ${expanded ? '' : 'truncate max-w-full'}`}
           >
             {clip.title}
             {expanded && clip.hookText && <span className="block mt-1 font-sans text-sm font-normal text-ls-text/80">{clip.hookText}</span>}
           </button>
-          <div className="mt-3 flex items-center gap-2.5 pointer-events-auto">
-            <Avatar name={creatorName} size={30} />
-            <span className="min-w-0 leading-tight">
-              <span className="block text-sm font-semibold truncate max-w-[200px]">
-                {creatorName}
-                {(clip.coCreators ?? []).length > 0 && (
-                  <span className="font-normal text-ls-text/75"> with {clip.coCreators!.length === 1 ? clip.coCreators![0] : `${clip.coCreators![0]} and ${clip.coCreators!.length - 1} more`}</span>
-                )}
-              </span>
-              <span className="flex items-center gap-1 text-xs text-ls-text/70">
+          {expanded && (
+            <div className="pointer-events-none mt-1 text-xs text-ls-text/75">
+              {(clip.coCreators ?? []).length > 0 && (
+                <div className="truncate">
+                  With {clip.coCreators!.length === 1 ? clip.coCreators![0] : `${clip.coCreators![0]} and ${clip.coCreators!.length - 1} more`}
+                </div>
+              )}
+              <div className="flex items-center gap-1 text-ls-text/70">
                 <Mic size={11} aria-hidden="true" /> Narrated by {narratorFor(clip.id)}
-              </span>
+              </div>
+            </div>
+          )}
+          <div className="mt-1.5 flex flex-nowrap items-center gap-2 pointer-events-none">
+            <button
+              type="button"
+              onClick={onTopic}
+              className="pointer-events-auto inline-flex min-w-0 max-w-[45%] items-center gap-1 h-6 px-2 rounded-full text-[11px] font-bold text-ls-ink cursor-pointer"
+              style={{ background: accent }}
+              aria-label={`Topic: ${topic?.name ?? 'Mixed'}. Choose topics`}
+            >
+              <TopicIcon name={topic?.icon ?? 'Sparkles'} className="h-3 w-3 shrink-0" />
+              <span className="truncate">{topic?.name ?? 'Mixed'}</span>
+            </button>
+            <span className="pointer-events-auto flex min-w-0 items-center gap-1.5">
+              <Avatar name={creatorName} size={22} />
+              <span className="min-w-0 truncate text-xs font-semibold">{creatorName}</span>
             </span>
             {!isOwnPost && (
               <button
                 type="button"
                 onClick={onToggleFollow}
-                className={`h-7 px-3 rounded-full text-xs font-bold cursor-pointer ${
+                className={`pointer-events-auto shrink-0 h-6 px-2.5 rounded-full text-[11px] font-bold cursor-pointer ${
                   isFollowing ? 'bg-white/15 text-ls-text' : 'bg-ls-accent text-ls-ink'
                 }`}
               >
@@ -710,30 +714,30 @@ function Reel({
 
         {/* action rail */}
         <div
-          className={`absolute right-2.5 bottom-6 z-20 flex flex-col items-center gap-2 rounded-[22px] bg-ls-bg/45 backdrop-blur-md border border-white/10 p-1.5 transition-opacity ${held ? 'opacity-0' : ''}`}
+          className={`absolute right-1.5 bottom-3 z-20 flex flex-col items-center gap-2.5 transition-opacity ${held ? 'opacity-0' : ''}`}
         >
           <RailButton label={liked ? 'Clicked for you' : 'This clicked'} caption={liked ? 'Clicked' : 'Click'} on={liked} tone="spark" onClick={onLike}>
-            <Lightbulb size={22} className={liked ? 'animate-[like-pop_0.3s_ease-out]' : ''} />
+            <Lightbulb size={21} className={liked ? 'animate-[like-pop_0.3s_ease-out]' : ''} />
           </RailButton>
           <RailButton label="Discuss" caption={commentCount > 0 ? String(commentCount) : 'Talk'} onClick={onOpenComments}>
-            <MessagesSquare size={21} />
+            <MessagesSquare size={20} />
           </RailButton>
           <RailButton label={reshared ? 'Undo boost' : 'Boost to your profile'} caption="Boost" on={reshared} tone="violet" onClick={onReshare}>
-            <Rocket size={21} />
+            <Rocket size={20} />
           </RailButton>
           <RailButton label="Share" caption="Share" onClick={onShare}>
-            <Share size={21} />
+            <Share size={20} />
           </RailButton>
           {quiz && (
             <RailButton label={quizMastered ? 'Quick check done' : 'Quick check'} caption={quizMastered ? 'Done' : 'Quiz'} on={quizMastered} tone="accent" onClick={openQuizNow}>
               <span className="relative">
-                {quizMastered ? <Check size={21} /> : <Target size={21} className="text-ls-accent" />}
-                {!quizMastered && <span className="absolute -top-1 -right-1.5 h-2 w-2 rounded-full bg-ls-accent" />}
+                {quizMastered ? <Check size={20} /> : <Target size={20} />}
+                {!quizMastered && <span className="absolute -top-1 -right-1.5 h-1.5 w-1.5 rounded-full bg-ls-accent" />}
               </span>
             </RailButton>
           )}
           <RailButton label="More" caption="More" onClick={onMore}>
-            <Ellipsis size={21} />
+            <Ellipsis size={20} />
           </RailButton>
         </div>
 
@@ -781,19 +785,25 @@ function RailButton({
   onClick: () => void;
   children: React.ReactNode;
 }) {
-  const onCls = tone === 'spark' ? 'bg-ls-spark text-ls-ink' : tone === 'violet' ? 'bg-ls-violet text-ls-ink' : 'bg-ls-accent text-ls-ink';
+  const onCls = tone === 'spark' ? 'text-ls-spark' : tone === 'violet' ? 'text-ls-violet' : 'text-ls-accent';
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
       aria-pressed={on}
-      className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+      className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 hover:scale-110 transition-transform"
     >
-      <span className={`h-10 w-10 rounded-[14px] flex items-center justify-center transition-colors ${on ? onCls : 'hover:bg-white/10'}`}>
+      <span
+        className={`h-9 w-9 flex items-center justify-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)] transition-colors ${
+          on ? `${onCls} ${tone === 'spark' ? '[&_svg]:fill-current' : ''}` : 'text-white'
+        }`}
+      >
         {children}
       </span>
-      <span className="text-[10px] font-semibold text-ls-text/85 tabular-nums">{caption}</span>
+      <span className="-mt-0.5 text-[10px] font-semibold text-white leading-none tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]">
+        {caption}
+      </span>
     </button>
   );
 }
