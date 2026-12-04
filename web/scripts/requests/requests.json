@@ -118,5 +118,17 @@
     "status": "published",
     "startedAt": "2026-12-03T10:41:02.210445Z",
     "finishedAt": "2026-12-03T10:45:58.940688Z"
+  },
+  {
+    "id": "clip-custom-smx8j3kwu",
+    "title": "how continents are formed",
+    "topicId": "custom",
+    "author": "krozo",
+    "authorId": "u_27316f23a63146c4bf03",
+    "submittedAt": "2026-12-04T05:13:56.382Z",
+    "status": "published",
+    "kind": "solo",
+    "startedAt": "2026-12-04T05:13:57.379773Z",
+    "finishedAt": "2026-12-04T05:19:00.267067Z"
   }
 ]
