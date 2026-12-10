@@ -56,6 +56,8 @@ export interface VideoRequestRecord {
   finishedAt?: string;
   /** current studio step while status is in_production */
   stage?: StudioStage;
+  /** seconds spent in each production stage, reported by the studio worker */
+  timings?: Record<string, number>;
   /** set when the video lives outside public/videos (hosted mode: blob storage) */
   videoUrl?: string;
   posterUrl?: string;
@@ -149,4 +151,27 @@ export function qualityFromCounters(c: ClipCounters | undefined): { score: numbe
       0.12 * Math.min(1, kept / 0.15) +
       0.08 * Math.min(1, talk / 0.08));
   return { score: Math.round(Math.max(0, Math.min(100, score))), views };
+}
+
+/** Production stages the studio reports timings for (pipeline order, then extras). */
+export const TIMING_KEYS = ['script', 'animating', 'waiting_render', 'voice', 'captions', 'rendering', 'publishing', 'voice_early', 'total'] as const;
+export type TimingKey = (typeof TIMING_KEYS)[number];
+
+/** Average seconds per stage over recent timed, published lessons. */
+export interface TimingStats {
+  /** how many lessons the averages come from */
+  count: number;
+  /** stage key -> average seconds (only keys that were reported) */
+  avg: Partial<Record<TimingKey, number>>;
+}
+
+/** Keep only known stage keys with finite 0..7200 second values (input is untrusted). */
+export function sanitizeTimings(input: unknown): Record<string, number> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const out: Record<string, number> = {};
+  for (const k of TIMING_KEYS) {
+    const v = (input as Record<string, unknown>)[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 7200) out[k] = Math.round(v * 10) / 10;
+  }
+  return Object.keys(out).length ? out : undefined;
 }

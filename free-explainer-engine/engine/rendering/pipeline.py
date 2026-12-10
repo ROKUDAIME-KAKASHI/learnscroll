@@ -80,6 +80,60 @@ def _build_audio_filter(voice_idx: int, music_idx: int, acfg: dict[str, Any], sf
     )
 
 
+def _persona_and_voice(cfg: dict[str, Any], project: dict[str, Any] | None, slug: str, voice: str | None):
+    persona = None
+    if cfg["voice"].get("personas", True) and not voice:
+        persona = persona_for(str((project or {}).get("clip_id") or slug))
+    return persona, voice or (persona.voice if persona else cfg["voice"]["default_voice"])
+
+
+def _voice_segments(scenes, cfg: dict[str, Any], selected_voice: str, persona, prefer_kokoro: bool) -> list[VoiceSegment]:
+    """One voice WAV per scene. Cached by text + voice + delivery, so a second call is instant."""
+    voice_cache = ROOT_DIR / cfg["voice"]["cache_dir"]
+    model_dir = ROOT_DIR / cfg["voice"].get("model_dir", cfg["voice"]["cache_dir"])
+    return [
+        synthesize_scene_voice(
+            scene_id=scene.id,
+            text=scene.narration,
+            cache_dir=voice_cache,
+            voice=selected_voice,
+            lang_code=cfg["voice"]["lang_code"],
+            speed=float(cfg["voice"]["speed"]),
+            pause_sec=float(cfg["voice"]["pause_between_scenes_sec"]),
+            sample_rate=int(cfg["video"]["audio_sample_rate"]),
+            prefer_kokoro=prefer_kokoro,
+            model_dir=model_dir,
+            stage=scene.stage,
+            energetic=bool(cfg["voice"].get("energetic", True)),
+            persona=persona,
+        )
+        for scene in scenes
+    ]
+
+
+def prewarm_voice(project: dict[str, Any], slug: str, voice: str | None = None, prefer_kokoro: bool = True) -> dict[str, Any]:
+    """Record the narration and its word timings ahead of the render (same cache keys as run_pipeline).
+
+    The voice only depends on the script, so the studio runs this while the scene animations are being
+    built; the render then finds every WAV and caption timing cached.
+    """
+    cfg = load_config()
+    persona, selected_voice = _persona_and_voice(cfg, project, slug, voice)
+    scenes = plan_scenes(project)
+    segs = _voice_segments(scenes, cfg, selected_voice, persona, prefer_kokoro)
+    scfg = cfg["subtitles"]
+    timed = 0
+    if scfg.get("word_timing", True):
+        cues = build_subtitles_from_voice(
+            segs, word_timing=True, whisper_model=scfg.get("whisper_model", "base.en"),
+            model_dir=ROOT_DIR / scfg.get("whisper_model_dir", "models/whisper"),
+            max_chars_per_cue=int(scfg.get("max_chars_per_line", 28)) + 4,
+        )
+        timed = sum(1 for c in cues if c.words)
+    return {"scenes": len(segs), "seconds": round(sum(s.duration_sec for s in segs), 2),
+            "engine": segs[0].engine_used if segs else None, "timed_cues": timed}
+
+
 def run_pipeline(
     topic: str,
     duration_target: int = 45,
@@ -112,11 +166,9 @@ def run_pipeline(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # narrator persona per theme (engine/voice/personas.py); an explicit `voice` overrides it
-    persona = None
-    if cfg["voice"].get("personas", True) and not voice:
-        persona = persona_for(str((project or {}).get("clip_id") or slug))
+    persona, selected_voice = _persona_and_voice(cfg, project, slug, voice)
+    if persona:
         log(f"    Narrator persona: {persona.name} ({persona.voice})")
-    selected_voice = voice or (persona.voice if persona else cfg["voice"]["default_voice"])
     selected_mood = mood or cfg["music"]["default_mood"]
 
     if project is None:
@@ -146,26 +198,7 @@ def run_pipeline(
     scenes = plan_scenes(project)
 
     log("[7] Generating local voiceover per scene...")
-    voice_cache = ROOT_DIR / cfg["voice"]["cache_dir"]
-    model_dir = ROOT_DIR / cfg["voice"].get("model_dir", cfg["voice"]["cache_dir"])
-    voice_segments: list[VoiceSegment] = []
-    for scene in scenes:
-        seg = synthesize_scene_voice(
-            scene_id=scene.id,
-            text=scene.narration,
-            cache_dir=voice_cache,
-            voice=selected_voice,
-            lang_code=cfg["voice"]["lang_code"],
-            speed=float(cfg["voice"]["speed"]),
-            pause_sec=float(cfg["voice"]["pause_between_scenes_sec"]),
-            sample_rate=int(cfg["video"]["audio_sample_rate"]),
-            prefer_kokoro=prefer_kokoro,
-            model_dir=model_dir,
-            stage=scene.stage,
-            energetic=bool(cfg["voice"].get("energetic", True)),
-            persona=persona,
-        )
-        voice_segments.append(seg)
+    voice_segments = _voice_segments(scenes, cfg, selected_voice, persona, prefer_kokoro)
 
     total_duration = sum(s.duration_sec for s in voice_segments)
     log(f"    Voiceover total: {total_duration:.2f}s (engine: {voice_segments[0].engine_used})")

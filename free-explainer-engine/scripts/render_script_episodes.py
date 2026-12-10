@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from engine.config_loader import load_config  # noqa: E402
-from engine.rendering.pipeline import run_pipeline  # noqa: E402
+from engine.rendering.pipeline import prewarm_voice, run_pipeline  # noqa: E402
 from engine.scripting.retention import lint_script  # noqa: E402
 from engine.scripting.director import build_project_from_episode, parse_script_md  # noqa: E402
 from engine.scene_planner.planner import plan_scenes  # noqa: E402
@@ -109,24 +109,89 @@ def file_lock(path: Path, poll: float = 0.5, on_wait=None):
         fh.close()
 
 
+PROGRESS_LOCK_FILE = PROGRESS_DIR / ".progress.lock"
+_PROGRESS_THREAD_LOCK = threading.Lock()
+TIMING_KEYS = STAGES + ("voice_early", "total")
+
+
+def _read_progress(clip_id: str) -> dict:
+    try:
+        data = json.loads((PROGRESS_DIR / f"{clip_id}.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def write_stage(clip_id: str, stage: str) -> None:
-    """Record a clip's current stage in web/scripts/requests/progress/<clip-id>.json ({stage, at})."""
+    """Record a clip's current stage in web/scripts/requests/progress/<clip-id>.json.
+
+    The file holds {stage, at, history: [[stage, at], ...]}; the history gives each stage's duration
+    (stage_timings). Repeating the current stage is a no-op, so its start time is kept.
+    """
     if stage not in STAGES:
         return
     PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
     dest = PROGRESS_DIR / f"{clip_id}.json"
-    tmp = dest.with_name(f"{clip_id}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps({"stage": stage, "at": time.time()}), encoding="utf-8")
-    for _ in range(5):  # a reader may hold the file for a moment on Windows
-        try:
-            os.replace(tmp, dest)
+    with _PROGRESS_THREAD_LOCK, file_lock(PROGRESS_LOCK_FILE, poll=0.05):
+        data = _read_progress(clip_id)
+        if data.get("stage") == stage:
             return
+        now = time.time()
+        history = [h for h in data.get("history", []) if isinstance(h, list) and len(h) == 2]
+        history.append([stage, now])
+        tmp = dest.with_name(f"{clip_id}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps({"stage": stage, "at": now, "history": history}), encoding="utf-8")
+        for _ in range(5):  # a reader may hold the file for a moment on Windows
+            try:
+                os.replace(tmp, dest)
+                return
+            except OSError:
+                time.sleep(0.05)
+        try:
+            tmp.unlink()
         except OSError:
-            time.sleep(0.05)
-    try:
-        tmp.unlink()
-    except OSError:
-        pass
+            pass
+
+
+def stage_timings(clip_id: str, started_at: float | None = None, ended_at: float | None = None) -> dict[str, float]:
+    """Seconds spent in each stage so far ({stage: s, ..., total: s}), from the progress history.
+
+    A stage lasts until the next one starts; the last one until `ended_at` (default now). Repeats add up.
+    """
+    history = [(h[0], float(h[1])) for h in _read_progress(clip_id).get("history", [])
+               if isinstance(h, list) and len(h) == 2 and h[0] in STAGES]
+    end = ended_at or time.time()
+    out: dict[str, float] = {}
+    for i, (stage, at) in enumerate(history):
+        nxt = history[i + 1][1] if i + 1 < len(history) else end
+        out[stage] = out.get(stage, 0.0) + max(0.0, nxt - at)
+    first = started_at or (history[0][1] if history else None)
+    if first is not None:
+        out["total"] = max(0.0, end - first)
+    return {k: round(v, 1) for k, v in out.items()}
+
+
+def set_request_timings(clip_id: str, timings: dict[str, float]) -> bool:
+    """Local mode: store a finished request's stage timings in requests.json (the admin page averages them)."""
+    clean = {k: round(float(v), 1) for k, v in timings.items() if k in TIMING_KEYS and 0 <= float(v) <= 7200}
+    index_file = REQUESTS_DIR / "requests.json"
+    with _INDEX_THREAD_LOCK, file_lock(INDEX_LOCK_FILE, poll=0.1):
+        if not index_file.exists():
+            return False
+        index = json.loads(index_file.read_text(encoding="utf-8"))
+        hit = False
+        for rec in index:
+            if rec.get("id") == clip_id:
+                rec["timings"] = clean
+                hit = True
+        if hit:
+            index_file.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+        return hit
+
+
+def voice_lock_file(clip_id: str) -> Path:
+    """Held while a clip's voice is recorded early, and by its render, so the two never write the same WAV."""
+    return REQUESTS_DIR / f".voice-{clip_id}.lock"
 
 
 def read_stage(clip_id: str) -> str | None:
@@ -139,10 +204,11 @@ def read_stage(clip_id: str) -> str | None:
 
 
 def clear_stage(clip_id: str) -> None:
-    try:
-        (PROGRESS_DIR / f"{clip_id}.json").unlink()
-    except OSError:
-        pass
+    with _PROGRESS_THREAD_LOCK:
+        try:
+            (PROGRESS_DIR / f"{clip_id}.json").unlink()
+        except OSError:
+            pass
 
 
 _PIPELINE_STAGE = re.compile(r"^\s*\[(\d+)(?:[a-z]|-\d+)?\]")
@@ -334,6 +400,8 @@ def main():
     ap.add_argument("--next-id", metavar="PREFIX", help="print the next free clip id for a prefix (cars, space, hist, art, tech, math...)")
     ap.add_argument("--scaffold", metavar="CLIP_ID", help="create episodes/<clip-id>.py with a bespoke-animation stub per scene")
     ap.add_argument("--preview", action="store_true", help="contact sheet of every scene's animation (no voice, no render)")
+    ap.add_argument("--prewarm-voice", metavar="CLIP_ID",
+                    help="record the narration and caption timings now (cached), so the later render skips them")
     ap.add_argument("--copy-to-web", action="store_true", help="copy finished mp4s to web/public/videos/<clip-id>.mp4")
     ap.add_argument("--engine", choices=["hyperframes", "pillow"], default="hyperframes")
     args = ap.parse_args()
@@ -352,6 +420,20 @@ def main():
         if args.scaffold not in eps:
             ap.error(f"{args.scaffold} not found in the script packs; write the episode first")
         print(f"created {scaffold(eps[args.scaffold])}")
+        return 0
+    if args.prewarm_voice:
+        cid = args.prewarm_voice
+        if cid not in eps:
+            ap.error(f"{cid} not found in the script packs; write the episode first")
+        errors, _ = check_episode(eps[cid])
+        script_errors = [e for e in errors if "anim" not in e.lower() and "bespoke" not in e.lower()]
+        if script_errors:
+            print(f"skip {cid}: " + "; ".join(script_errors))
+            return 1
+        t0 = time.time()
+        with file_lock(voice_lock_file(cid)):
+            info = prewarm_voice(build_project_from_episode(eps[cid], voice=persona_for(cid).voice), slug=cid)
+        print(json.dumps({**info, "elapsed": round(time.time() - t0, 1)}))
         return 0
     if args.list:
         for cid, ep in eps.items():
@@ -410,7 +492,8 @@ def main():
 
         # One render at a time across all workers/jobs (voice + captions + HyperFrames use the CPU hard);
         # scripts and animations for other jobs keep going while this waits.
-        with file_lock(RENDER_LOCK_FILE, on_wait=lambda _cid=cid: (write_stage(_cid, "waiting_render"),
+        with file_lock(voice_lock_file(cid), on_wait=lambda _cid=cid: print(f"{_cid}: waiting for its early voice recording...", flush=True)), \
+             file_lock(RENDER_LOCK_FILE, on_wait=lambda _cid=cid: (write_stage(_cid, "waiting_render"),
                                                                   print(f"{_cid}: waiting for the render slot...", flush=True))):
             res = run_pipeline(topic=ep.title, voice=voice, project=proj, slug=cid, engine=args.engine,
                                progress_cb=on_progress)

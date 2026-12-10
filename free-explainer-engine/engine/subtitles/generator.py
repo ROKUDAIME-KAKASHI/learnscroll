@@ -4,6 +4,8 @@ Preferred path: faster-whisper transcribes each scene WAV locally with word-leve
 timestamps, so every caption (and every highlighted word) lands exactly when it is
 spoken. Fallback: split the script text and spread it by character count.
 """
+import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,13 +72,35 @@ def _script_words(text: str) -> list[str]:
     return re.sub(r"([—–])(?=\S)", r"\1 ", text).split()
 
 
-def _transcribe_words(seg: VoiceSegment, offset: float, model_name: str, model_dir: Path) -> list[tuple[str, float, float]]:
+def _words_cache_path(seg: VoiceSegment, model_name: str) -> Path:
+    # the WAV name already carries a digest of text + voice + delivery, so this never goes stale
+    return Path(seg.wav_path).with_name(f"{Path(seg.wav_path).stem}.{re.sub(r'[^a-z0-9.]+', '-', model_name.lower())}.words.json")
+
+
+def _heard_words(seg: VoiceSegment, model_name: str, model_dir: Path) -> list[tuple[str, float, float]]:
+    """Whisper's words for one scene WAV (times from the WAV's start), cached beside the WAV."""
+    cache = _words_cache_path(seg, model_name)
+    try:
+        return [(str(w), float(a), float(b)) for w, a, b in json.loads(cache.read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        pass
     model = _get_whisper(model_name, model_dir)
     segments, _ = model.transcribe(
         str(seg.wav_path), language="en", word_timestamps=True, beam_size=1, vad_filter=False,
         initial_prompt=seg.text,
     )
-    heard = [(w.word.strip(), float(offset + w.start), float(offset + w.end)) for s in segments for w in (s.words or []) if w.word.strip()]
+    heard = [(w.word.strip(), float(w.start), float(w.end)) for s in segments for w in (s.words or []) if w.word.strip()]
+    try:
+        tmp = cache.with_name(cache.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(heard), encoding="utf-8")
+        os.replace(tmp, cache)
+    except OSError:
+        pass
+    return heard
+
+
+def _transcribe_words(seg: VoiceSegment, offset: float, model_name: str, model_dir: Path) -> list[tuple[str, float, float]]:
+    heard = [(w, offset + a, offset + b) for w, a, b in _heard_words(seg, model_name, model_dir)]
     return _align_to_script(_script_words(seg.text), heard)
 
 

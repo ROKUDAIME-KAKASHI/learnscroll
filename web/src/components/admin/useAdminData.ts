@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PublicRequest, RequestStatus, StudioInfo } from '@/lib/requestTypes';
+import type { PublicRequest, RequestStatus, StudioInfo, TimingStats } from '@/lib/requestTypes';
 
 export const TOKEN_KEY = 'learnscroll_admin_token';
 
@@ -46,6 +46,7 @@ export interface Overview {
   lessons: AdminLesson[];
   people: AdminPerson[];
   reports: AdminReport[];
+  timingStats?: TimingStats;
 }
 
 export function readToken(): string {

@@ -219,6 +219,7 @@ function Dashboard({
             lessons={overview.lessons}
             requests={requests}
             reports={overview.reports}
+            timingStats={overview.timingStats}
             now={now}
             onAct={onAct}
             loadBrief={loadBrief}

@@ -77,6 +77,11 @@ How the worker builds videos:
   then animations + check + preview + render on the default model. `LS_SCRIPT_MODEL` (default
   `gemini-4-hydrogen-medium` for agy, `sonnet` for claude) and `LS_BUILD_MODEL` (default: the CLI's own) override
   them; if the script run fails, the build run writes the script too. `--timeout` (default 1500 s) covers both runs.
+- **Voice recorded early**: once the script is ready, the worker records the narration and Whisper caption
+  timings (`render_script_episodes.py --prewarm-voice <id>`) while the animations are built; the render then
+  finds them cached. Set `LS_EARLY_VOICE=0` to turn it off.
+- **Stage timings**: each job reports seconds per stage (`timings` on `done`/`failed`; local mode writes them
+  into `requests.json`). The admin Overview's "Where the time goes" card averages the last 30 published lessons.
 - **Progress shown in the app**: Writing the script, Building animations, Waiting for the render slot,
   Recording the voice, Timing captions, Rendering the video, Publishing. The worker writes
   `web/scripts/requests/progress/<clip-id>.json` and reports changes every ~3 s (`POST /api/studio/jobs`

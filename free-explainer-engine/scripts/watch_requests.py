@@ -56,6 +56,8 @@ from render_script_episodes import (  # noqa: E402
     read_stage,
     set_request_stage,
     set_request_status,
+    set_request_timings,
+    stage_timings,
     write_stage,
 )
 from engine.scripting.director import parse_script_md  # noqa: E402  (ROOT is on sys.path via render_script_episodes)
@@ -322,11 +324,34 @@ def run_cli(cmd: list[str], timeout_sec: float, label: str) -> int:
     return rc
 
 
-def run_agent_phases(clip_id: str, title: str, brief_path: Path, cli_bin: str, flavor: str, timeout_sec: int) -> int | None:
+class VoicePrewarm(threading.Thread):
+    """Records a clip's narration and caption timings (render_script_episodes.py --prewarm-voice) while the
+    build run writes the animations. The voice only needs the script, so the render later finds it cached.
+    Failure is harmless: the render records the voice itself."""
+
+    def __init__(self, clip_id: str, timeout_sec: float):
+        super().__init__(daemon=True)
+        self.clip_id, self.timeout_sec, self.seconds, self.ok = clip_id, timeout_sec, None, False
+
+    def run(self) -> None:
+        cmd = [sys.executable, str(SCRIPTS_HERE / "render_script_episodes.py"), "--pack", "requests",
+               "--prewarm-voice", self.clip_id]
+        t0 = time.monotonic()
+        try:
+            self.ok = run_cli(cmd, self.timeout_sec, f"{self.clip_id}:voice") == 0
+        except Exception as exc:
+            log(f"[{self.clip_id}] early voice recording failed: {exc}")
+        self.seconds = round(time.monotonic() - t0, 1)
+        log(f"[{self.clip_id}] early voice recording {'done' if self.ok else 'did not finish'} in {self.seconds}s")
+
+
+def run_agent_phases(clip_id: str, title: str, brief_path: Path, cli_bin: str, flavor: str, timeout_sec: int,
+                     report: dict | None = None) -> int | None:
     """Run A (script, only when the brief lacks one) then B (build). Returns B's exit code.
 
-    Stages 'script' and 'animating' are written to the progress file; render_script_episodes.py writes the
-    rest. Raises subprocess.TimeoutExpired if B runs out of the shared budget.
+    Once the script is ready, the voice is recorded alongside B (VoicePrewarm); its duration goes into
+    `report["voice_early"]`. Stages 'script' and 'animating' are written to the progress file;
+    render_script_episodes.py writes the rest. Raises subprocess.TimeoutExpired if B runs out of the shared budget.
     """
     deadline = time.monotonic() + timeout_sec
     phase = "build"
@@ -349,10 +374,27 @@ def run_agent_phases(clip_id: str, title: str, brief_path: Path, cli_bin: str, f
     remaining = deadline - time.monotonic()
     if remaining < 30:
         raise subprocess.TimeoutExpired("agent", timeout_sec)
+    prewarm = None
+    if phase == "build" and os.environ.get("LS_EARLY_VOICE", "1") != "0":
+        prewarm = VoicePrewarm(clip_id, min(600.0, remaining))
+        prewarm.start()
     log(f"[{clip_id}] build run ({'script + build' if phase == 'all' else 'build'}, "
         f"model {build_model(flavor) or 'default'}, budget {int(remaining)}s)")
-    return run_cli(build_cli_command(cli_bin, flavor, build_prompt(clip_id, title, brief_path, phase), build_model(flavor)),
-                   remaining, f"{clip_id}:build")
+    try:
+        return run_cli(build_cli_command(cli_bin, flavor, build_prompt(clip_id, title, brief_path, phase), build_model(flavor)),
+                       remaining, f"{clip_id}:build")
+    finally:
+        if prewarm is not None:
+            prewarm.join(5)
+            if report is not None and prewarm.ok and prewarm.seconds is not None:
+                report["voice_early"] = prewarm.seconds
+
+
+def collect_timings(clip_id: str, started: float, report: dict) -> dict:
+    """Seconds per stage for a finished job, plus the early voice recording; logged and returned."""
+    timings = {**stage_timings(clip_id, started_at=started), **report}
+    log(f"[{clip_id}] timings: " + ", ".join(f"{k} {v:.0f}s" for k, v in timings.items()))
+    return timings
 
 
 class StageForwarder(threading.Thread):
@@ -412,9 +454,10 @@ def process_one(record: dict, cli_bin: str, flavor: str, timeout_sec: int, dry_r
     clear_stage(clip_id)
     forwarder = StageForwarder(clip_id, lambda stage: set_request_stage(clip_id, stage))
     forwarder.start()
+    started, report = time.time(), {}
 
     try:
-        rc = run_agent_phases(clip_id, title, brief_path, cli_bin, flavor, timeout_sec)
+        rc = run_agent_phases(clip_id, title, brief_path, cli_bin, flavor, timeout_sec, report)
         forwarder.finish()
         mp4 = find_rendered_mp4(clip_id)
         if mp4 is not None:
@@ -434,6 +477,10 @@ def process_one(record: dict, cli_bin: str, flavor: str, timeout_sec: int, dry_r
         log(f"[watch] Error on {clip_id}: {exc}")
     finally:
         forwarder.finish()
+        try:
+            set_request_timings(clip_id, collect_timings(clip_id, started, report))
+        except Exception as exc:
+            log(f"[{clip_id}] could not save timings: {exc}")
         clear_stage(clip_id)
 
     return True
@@ -551,25 +598,29 @@ def remote_job(base: str, job: dict, brief: str, cli_bin: str, flavor: str, time
     forwarder = StageForwarder(
         clip_id, lambda stage: _api(base, "/api/studio/jobs", {"action": "progress", "id": clip_id, "stage": stage}))
     forwarder.start()
+    started, report = time.time(), {}
     log(f"[watch] Claimed {clip_id}: {title}")
     try:
-        run_agent_phases(clip_id, title, brief_path, cli_bin, flavor, timeout_sec)
+        run_agent_phases(clip_id, title, brief_path, cli_bin, flavor, timeout_sec, report)
         mp4 = find_rendered_mp4(clip_id)
         if mp4 is None:
             forwarder.finish()
-            _api(base, "/api/studio/jobs", {"action": "failed", "id": clip_id, "note": "The studio could not finish this video."})
+            _api(base, "/api/studio/jobs", {"action": "failed", "id": clip_id, "note": "The studio could not finish this video.",
+                                            "timings": collect_timings(clip_id, started, report)})
             log(f"[watch] Failed {clip_id}: no video produced")
         else:
             write_stage(clip_id, "publishing")
             forwarder.poll()  # show "Publishing" right away, not at the next tick
             urls = upload_outputs(clip_id, mp4)
             forwarder.finish()
-            _api(base, "/api/studio/jobs", {"action": "done", "id": clip_id, **urls})
+            _api(base, "/api/studio/jobs", {"action": "done", "id": clip_id, **urls,
+                                            "timings": collect_timings(clip_id, started, report)})
             log(f"[watch] Published {clip_id} -> {urls.get('videoUrl')}")
     except subprocess.TimeoutExpired:
         forwarder.finish()
         try:
-            _api(base, "/api/studio/jobs", {"action": "failed", "id": clip_id, "note": f"Timed out after {timeout_sec // 60} min."})
+            _api(base, "/api/studio/jobs", {"action": "failed", "id": clip_id, "note": f"Timed out after {timeout_sec // 60} min.",
+                                            "timings": collect_timings(clip_id, started, report)})
         except Exception as exc:
             log(f"[watch] could not report timeout for {clip_id}: {exc}")
     except Exception as exc:

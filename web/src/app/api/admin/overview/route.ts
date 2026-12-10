@@ -1,4 +1,4 @@
-import { qualityFromCounters, type ClipCounters, type RequestStatus } from '@/lib/requestTypes';
+import { qualityFromCounters, sanitizeTimings, TIMING_KEYS, type ClipCounters, type RequestStatus, type TimingKey, type TimingStats } from '@/lib/requestTypes';
 import { getStore } from '@/lib/server/store';
 import { isAdmin, peopleStats, studioInfo } from '@/lib/server/requests';
 import { collectVideos, hiddenClips, HIDDEN_KEY } from '@/lib/server/videos';
@@ -7,7 +7,7 @@ import { listReports, saveReports } from '@/lib/server/reports';
 /**
  * Everything the admin dashboard needs in one call. Needs an admin (see isAdmin).
  *
- * GET  -> { studio, counts, lessons, people, reports }
+ * GET  -> { studio, counts, lessons, people, reports, timingStats }
  * POST { action: "hide" | "unhide", clipId }
  * POST { action: "resolve_report", id, resolution: "dismissed" | "hidden" }  ("hidden" also hides the lesson)
  */
@@ -46,7 +46,30 @@ export async function GET(request: Request) {
 
   const sortedReports = [...reports].sort((a, b) => Number(Boolean(a.resolvedAt)) - Number(Boolean(b.resolvedAt)) || b.at.localeCompare(a.at));
 
+  // average seconds per stage over the 30 most recent published lessons that have timings
+  const timed = requests
+    .filter((r) => r.status === 'published' && r.timings)
+    .sort((a, b) => (b.finishedAt ?? b.submittedAt).localeCompare(a.finishedAt ?? a.submittedAt))
+    .slice(0, 30);
+  const sums: Partial<Record<TimingKey, { sum: number; n: number }>> = {};
+  for (const r of timed) {
+    const t = sanitizeTimings(r.timings) ?? {};
+    for (const k of TIMING_KEYS) {
+      if (typeof t[k] !== 'number') continue;
+      const s = (sums[k] ??= { sum: 0, n: 0 });
+      s.sum += t[k];
+      s.n += 1;
+    }
+  }
+  const avg: TimingStats['avg'] = {};
+  for (const k of TIMING_KEYS) {
+    const s = sums[k];
+    if (s) avg[k] = Math.round((s.sum / s.n) * 10) / 10;
+  }
+  const timingStats: TimingStats = { count: timed.length, avg };
+
   return Response.json({
+    timingStats,
     studio: await studioInfo(requests),
     counts,
     lessons,

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Flag, Hourglass, RotateCcw } from 'lucide-react';
-import type { PublicRequest, RequestStatus, StudioInfo } from '@/lib/requestTypes';
+import type { PublicRequest, RequestStatus, StudioInfo, TimingKey, TimingStats } from '@/lib/requestTypes';
 import { STATUS_DOT } from '@/lib/studio';
 import { Card } from './ui';
 import { RequestRow, type RequestAction } from './RequestsTab';
@@ -26,6 +26,7 @@ export function OverviewTab({
   lessons,
   requests,
   reports,
+  timingStats,
   now,
   onAct,
   loadBrief,
@@ -39,6 +40,7 @@ export function OverviewTab({
   lessons: AdminLesson[];
   requests: PublicRequest[];
   reports: AdminReport[];
+  timingStats?: TimingStats;
   now: number;
   onAct: (id: string, action: RequestAction, note?: string) => Promise<void>;
   loadBrief: (id: string) => Promise<string>;
@@ -97,6 +99,8 @@ export function OverviewTab({
         </ul>
       </Card>
 
+      <TimingCard stats={timingStats} />
+
       <section>
         <h2 className="text-sm font-bold flex items-center gap-2 mb-1">
           <AlertTriangle size={16} className="text-ls-spark" /> Needs attention
@@ -152,5 +156,70 @@ function Group({ title, icon, children }: { title: string; icon: React.ReactNode
       </p>
       <ul className="divide-y divide-ls-line">{children}</ul>
     </div>
+  );
+}
+
+const TIMING_ROWS: { key: TimingKey; label: string }[] = [
+  { key: 'script', label: 'Script' },
+  { key: 'animating', label: 'Animating' },
+  { key: 'waiting_render', label: 'Waiting for render' },
+  { key: 'voice', label: 'Voice' },
+  { key: 'captions', label: 'Captions' },
+  { key: 'rendering', label: 'Rendering' },
+  { key: 'publishing', label: 'Publishing' },
+];
+
+function fmtSec(s: number): string {
+  const n = Math.round(s);
+  if (n < 60) return `${n}s`;
+  const m = Math.floor(n / 60);
+  return `${m}m ${String(n % 60).padStart(2, '0')}s`;
+}
+
+function TimingCard({ stats }: { stats?: TimingStats }) {
+  const avg = stats?.avg ?? {};
+  const rows = TIMING_ROWS.filter((r) => typeof avg[r.key] === 'number');
+  const max = Math.max(1, ...rows.map((r) => avg[r.key] ?? 0));
+  return (
+    <Card>
+      <p className="text-sm font-bold">Where the time goes</p>
+      {!stats || stats.count === 0 || rows.length === 0 ? (
+        <p className="mt-2 text-sm text-ls-muted">No timed lessons yet. Timings appear after the next lesson is made.</p>
+      ) : (
+        <>
+          <p className="mt-0.5 text-xs text-ls-muted">{stats.count === 1 ? 'From the last timed lesson' : `Average over the last ${stats.count} timed lessons`}</p>
+          <ul className="mt-3 space-y-2">
+            {rows.map((r) => {
+              const v = avg[r.key] ?? 0;
+              return (
+                <li key={r.key} className="text-sm">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-ls-muted">{r.label}</span>
+                    <span className="tabular-nums font-semibold">{fmtSec(v)}</span>
+                  </div>
+                  <div className="mt-1 h-2 rounded-full bg-ls-raised overflow-hidden">
+                    <div className="h-full rounded-full bg-ls-accent" style={{ width: `${Math.max(2, (v / max) * 100)}%` }} />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mt-3 pt-3 border-t border-ls-line space-y-1 text-sm">
+            {typeof avg.total === 'number' && (
+              <p className="flex justify-between gap-3">
+                <span className="text-ls-muted">Total per lesson</span>
+                <span className="tabular-nums font-bold">{fmtSec(avg.total)}</span>
+              </p>
+            )}
+            {typeof avg.voice_early === 'number' && (
+              <p className="flex justify-between gap-3">
+                <span className="text-ls-muted">voice (recorded during animation)</span>
+                <span className="tabular-nums font-semibold">{fmtSec(avg.voice_early)}</span>
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
   );
 }
