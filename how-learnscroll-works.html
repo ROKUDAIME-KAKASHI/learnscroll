@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How LearnScroll Works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* VOICE everyday: a learning app explained to students, teammates and judges
+   IDEA LearnScroll's own field guide: every tile is a small live piece of the app, grouped watch → ask → studio → community
+   PICTURE the tiles themselves (a reel phone, the two-lane studio timeline, the lesson lifecycle ring), each one working
+   COLOUR the app's own night palette: ink #0b0c10, surfaces #13151b, lime #c6f45e leads, violet #8f7dff and spark #ffc23d support
+   TYPE Bricolage Grotesque (the app's display face) + Geist + Geist Mono for timers
+   LAYOUT 6-column grid of tiles, sections stacked; 3 columns at 900px, one column under 620px */
+:root{color-scheme:dark;--bg:#0b0c10;--surface:#13151b;--muted:#1a1d25;--raised:#1d2029;--fg:#eceef3;--fg2:#9aa0ae;--faint:#686e7c;--line:#252935;
+  --lime:#c6f45e;--lime-bg:#26301a;--violet:#8f7dff;--spark:#ffc23d;--teal:#5ee6d0;--danger:#ff5d6c;--ink:#0b0c10;
+  --display:"Bricolage Grotesque","Geist",system-ui,sans-serif;--sans:"Geist",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"Geist Mono",ui-monospace,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans);overflow-x:clip;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1180px;margin:0 auto;padding-block:40px 64px;display:flex;flex-direction:column;gap:40px}
+header{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end}
+.brand{display:flex;align-items:center;gap:10px;font:800 20px var(--display)}
+.brand i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#c6f45e,#5ee6d0 55%,#8f7dff);display:block}
+h1{font:800 clamp(32px,5vw,54px)/1.04 var(--display);letter-spacing:-.025em;margin:14px 0 12px;text-wrap:balance}
+.lede{font-size:17px;color:var(--fg2);margin:0;max-width:60ch}
+.side{display:flex;flex-direction:column;gap:12px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px;color:var(--fg2)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+section{display:flex;flex-direction:column;gap:14px}
+.sec-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.sec-h h2{margin:0;font:700 22px var(--display);letter-spacing:-.01em}
+.sec-h p{margin:0;color:var(--fg2);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
+.t{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px;transition:border-color .25s,transform .25s,box-shadow .25s}
+.t:hover{border-color:#3a4050}
+.t.focus{border-color:var(--lime);box-shadow:0 0 0 4px var(--lime-bg);transform:translateY(-2px)}
+.w2{grid-column:span 2}.w3{grid-column:span 3}.w4{grid-column:span 4}
+.t h3{margin:0;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+.t h3 .live{width:7px;height:7px;border-radius:50%;background:var(--danger)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.cap{margin:0;font-size:13px;color:var(--fg2)}
+.stage{position:relative;min-height:150px;border-radius:12px;background:var(--muted);overflow:hidden}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:500;background:var(--raised);border:1px solid var(--line);white-space:nowrap}
+.btn{font:500 13px var(--sans);border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--fg);padding:8px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;min-height:38px}
+.btn:hover{border-color:var(--lime)}
+.btn.pri{background:var(--lime);border-color:var(--lime);color:var(--ink);font-weight:600}
+.btn.sm{font-size:12px;padding:5px 11px;min-height:32px}
+.btn:focus-visible,.opt:focus-visible,.node:focus-visible,input:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.note{font-size:13px;color:var(--fg2)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@keyframes fadein{from{opacity:.2;transform:translateY(5px)}to{opacity:1;transform:none}}
+.fade{animation:fadein .4s ease both}
+html.still *{animation:none!important;transition:none!important}
+/* feed phone */
+.phone{width:132px;height:210px;margin:14px auto;border-radius:22px;border:3px solid #2b3040;background:#000;overflow:hidden;position:relative}
+.strip{position:absolute;inset:0;transition:transform .6s cubic-bezier(.4,.1,.2,1)}
+.reel{height:204px;padding:12px 10px;display:flex;flex-direction:column;gap:34px;color:#fff}
+.reel b{font:800 15px/1.1 var(--display)}
+.reel small{font-size:10px;opacity:.85}
+.rail{position:absolute;right:6px;bottom:30px;display:flex;flex-direction:column;gap:7px}
+.rail i{width:12px;height:12px;border-radius:4px;background:rgba(255,255,255,.75);display:block}
+.capline{position:absolute;left:8px;right:22px;bottom:10px;font-size:10px;font-weight:600;color:#fff;line-height:1.3}
+.capline span.on{background:var(--lime);color:var(--ink);border-radius:3px;padding:0 2px}
+/* sound */
+.snd{display:grid;place-items:center;gap:10px;padding:18px;min-height:150px;text-align:center}
+.spk{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--raised);border:2px solid var(--line);transition:border-color .3s,background .3s}
+.spk.on{border-color:var(--lime);background:var(--lime-bg)}
+.pill{font-size:12px;font-weight:600;background:rgba(255,255,255,.12);border-radius:999px;padding:4px 11px;transition:opacity .3s}
+/* daily */
+.daily{padding:16px;display:flex;flex-direction:column;gap:12px;min-height:150px}
+.dots{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.dots i{height:34px;border-radius:9px;background:var(--raised);border:1px solid var(--line);transition:background .35s}
+.dots i.on{background:var(--lime);border-color:var(--lime)}
+.big{font:800 26px/1 var(--display)}
+/* quiz */
+.quiz{padding:14px;display:flex;flex-direction:column;gap:8px;min-height:150px}
+.opt{font:500 13px var(--sans);text-align:left;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:9px 11px;cursor:pointer;min-height:40px;transition:border-color .25s,background .25s}
+.opt.right{border-color:var(--lime);background:var(--lime-bg)}
+.opt.wrong{border-color:var(--danger);background:#2a1418}
+.why{font-size:12.5px;color:var(--fg2);min-height:20px}
+/* quality */
+.qual{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:14px;align-items:center;min-height:150px}
+.sl{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;font-size:12.5px}
+.sl input{grid-column:1/-1;order:3}
+.sl output{text-align:right;font-family:var(--mono)}
+input[type=range]{width:100%;accent-color:var(--lime);height:24px;margin:0}
+.score{width:104px;height:104px;border-radius:50%;display:grid;place-items:center;text-align:center;background:conic-gradient(var(--lime) calc(var(--p)*1%),var(--raised) 0)}
+.score div{width:84px;height:84px;border-radius:50%;background:var(--muted);display:grid;place-items:center;align-content:center}
+.score b{font:800 30px/1 var(--display)}
+.score small{font-size:11px;color:var(--fg2)}
+/* ask */
+.ask{padding:12px;display:flex;flex-direction:column;gap:8px;min-height:150px}
+.ask form{display:flex;gap:6px}
+.ask input{flex:1;font:16px var(--sans);background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:7px 12px;min-height:40px}
+.q-item{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px 9px}
+.q-item span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.q-item span:last-child{white-space:nowrap}
+/* collab */
+.parts{padding:12px;display:flex;flex-direction:column;gap:6px;min-height:150px}
+.part{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:8px;font-size:12.5px;align-items:center}
+.part b{font-weight:600}
+.part span{background:var(--surface);border:1px dashed var(--line);border-radius:8px;padding:4px 8px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.part span.on{border-style:solid;color:var(--fg)}
+/* steps */
+.steps{padding:14px;display:flex;flex-direction:column;gap:10px;min-height:150px}
+.bar6{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.bar6 i{height:6px;border-radius:3px;background:var(--raised);transition:background .3s}
+.bar6 i.on{background:var(--lime)}
+.steplist{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--faint)}
+.steplist .now{color:var(--fg);font-weight:600}
+.steplist .done{color:var(--fg2)}
+/* lanes */
+.lanes{padding:14px;display:flex;flex-direction:column;gap:9px;min-height:180px}
+.lane{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:10px;align-items:center;font-size:12.5px}
+.track{position:relative;height:26px;border-radius:7px;background:var(--surface)}
+.seg{position:absolute;top:0;bottom:0;border-radius:6px;transition:left .6s,width .6s}
+.seg.script{background:var(--violet)}.seg.anim{background:var(--teal)}.seg.render{background:var(--lime)}
+.seg.wait{background:repeating-linear-gradient(135deg,#3a3f4e 0 5px,#262a35 5px 10px)}
+.head{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;border-radius:1px;box-shadow:0 0 6px #fff}
+.axis{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-left:calc(5.5em + 10px)}
+.keys{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--fg2)}
+.keys i{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:5px;vertical-align:-1px}
+/* models */
+.mod{display:flex;flex-direction:column;gap:8px;padding:14px;min-height:150px;justify-content:center}
+.mbox{border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:9px 11px;font-size:12.5px;transition:border-color .3s,box-shadow .3s}
+.mbox b{display:block;font-size:13px}
+.mbox.on{border-color:var(--lime);box-shadow:0 0 0 3px var(--lime-bg)}
+/* scenes */
+.scenes{display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:6px;padding:12px;min-height:150px}
+.sc{width:64px;flex:none}
+.sc{border-radius:9px;background:var(--surface);border:1px solid var(--line);aspect-ratio:9/16;display:flex;flex-direction:column;justify-content:space-between;padding:5px;font-size:10px;transition:border-color .3s,transform .3s}
+.sc svg{width:100%;height:auto}
+.sc.on{border-color:var(--lime);transform:translateY(-3px)}
+.sc em{font-style:normal;color:var(--fg2);font-family:var(--mono)}
+/* voice */
+.voice{padding:14px;display:flex;flex-direction:column;gap:12px;min-height:150px;justify-content:center}
+.wave{display:flex;align-items:center;gap:3px;height:52px}
+.wave i{flex:1;border-radius:2px;background:var(--violet);height:var(--h,20%);transition:height .12s}
+.kara{font:700 17px/1.4 var(--display)}
+.kara span{color:var(--faint);transition:color .15s}
+.kara span.said{color:var(--fg)}
+.kara span.on{color:var(--ink);background:var(--lime);border-radius:4px}
+/* profile */
+.prof{padding:14px;display:flex;flex-direction:column;gap:10px;min-height:150px}
+.av{border-radius:36%;display:grid;place-items:center;font-weight:700;color:var(--ink);flex:none}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.stats div{background:var(--surface);border-radius:10px;padding:6px 8px;font-size:11px;color:var(--fg2)}
+.stats b{display:block;font:800 17px var(--display);color:var(--fg)}
+/* lists */
+.list{padding:12px;display:flex;flex-direction:column;gap:7px;min-height:150px;font-size:12.5px}
+.li{display:flex;gap:8px;align-items:flex-start}
+.li p{margin:0}
+.li small{color:var(--fg2)}
+.unread{width:7px;height:7px;border-radius:50%;background:var(--lime);margin-top:6px;flex:none}
+/* chat */
+.chat{padding:12px;display:flex;flex-direction:column;gap:7px;min-height:150px;font-size:13px}
+.me{align-self:flex-end;background:var(--lime);color:var(--ink);border-radius:14px 14px 3px 14px;padding:6px 11px;max-width:82%}
+.them{align-self:flex-start;background:var(--raised);border-radius:14px 14px 14px 3px;padding:6px 11px;max-width:82%}
+/* admin */
+.adm{padding:12px;display:flex;flex-direction:column;gap:7px;min-height:150px;font-size:12.5px}
+.ar{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px 9px}
+.ar>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ring */
+.ring{position:relative;height:250px}
+.ring svg{position:absolute;inset:0;width:100%;height:100%}
+.node{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;width:118px;cursor:pointer}
+.node .c{width:36px;height:36px;border-radius:50%;background:var(--surface);border:2px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700;transition:all .3s}
+.node.on .c{border-color:var(--lime);background:var(--lime);color:var(--ink)}
+.node b{font-size:12.5px}
+.node small{font-size:11px;color:var(--fg2);line-height:1.3}
+.detail{font-size:13.5px;min-height:22px}
+/* where */
+.where{padding:12px;display:flex;flex-direction:column;gap:9px;min-height:150px;font-size:12.5px}
+.route{display:grid;grid-template-columns:8.6em minmax(0,1fr) auto;gap:8px;align-items:center}
+.ln{height:2px;background:var(--line);position:relative;overflow:hidden}
+.ln i{position:absolute;top:-2px;width:22px;height:6px;border-radius:3px;left:-22px;animation:run 2.4s linear infinite}
+@keyframes run{to{left:100%}}
+footer{font-size:13px;color:var(--fg2);border-top:1px solid var(--line);padding-top:16px;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}
+.tour{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--surface);border-top:1px solid var(--line);padding:12px max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.tour-in{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tour-in p{margin:0;flex:1 1 280px;font-size:14px}
+.prog{height:3px;background:var(--raised);border-radius:2px;overflow:hidden;max-width:1180px;margin:8px auto 0}
+.prog i{display:block;height:100%;width:0;background:var(--lime)}
+body.touring{padding-bottom:120px}
+[hidden]{display:none!important}
+@media (max-width:900px){header{grid-template-columns:1fr}.w2{grid-column:span 3}.w4,.full-sm{grid-column:span 6}}
+@media (max-width:620px){.grid{grid-template-columns:1fr}.w2,.w3,.w4,.full-sm{grid-column:auto}.node{width:92px}.node small{display:none}.qual{grid-template-columns:1fr;justify-items:center}.qual .sls{width:100%}}
+</style></head><body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="brand"><i></i>LearnScroll</div>
+      <h1>Ask anything. Get a 30-second lesson, made for you and shared with everyone.</h1>
+      <p class="lede">LearnScroll is a short-video learning feed. Students watch animated explainers, request new ones, and see them made by our studio in minutes, credited to them. Each tile below shows one part working.</p>
+    </div>
+    <div class="side">
+      <div class="legend">
+        <span><i class="dot" style="background:var(--teal)"></i>in the cloud</span>
+        <span><i class="dot" style="background:var(--lime)"></i>on our studio PC</span>
+        <span><i class="dot" style="background:var(--danger)"></i>live as it happens</span>
+      </div>
+      <div class="ctl">
+        <button class="btn pri" id="tourBtn" type="button">▶ Follow one lesson through</button>
+        <button class="btn" id="motionBtn" type="button" aria-pressed="true">Pause animations</button>
+      </div>
+      <span class="note" id="motionNote">Tap buttons, answers and sliders to try them. Names and numbers in the tiles are examples.</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="sec-h"><h2>Watch</h2><p>A feed that teaches, then knows when to stop.</p></div>
+    <div class="grid">
+      <article class="t w2" id="t-feed">
+        <div class="row"><h3><span class="live"></span>The reel feed</h3><button class="btn sm" id="swipeBtn" type="button">Swipe up</button></div>
+        <div class="stage"><div class="phone"><div class="strip" id="strip"></div><div class="rail"><i></i><i></i><i></i><i></i></div><div class="capline" id="capline"></div></div></div>
+        <p class="cap">Vertical lessons of 30 to 40 seconds, with word-by-word captions and buttons to click, boost, save, share and discuss.</p>
+      </article>
+      <article class="t w2" id="t-sound">
+        <div class="row"><h3>Sound on the reel you're on</h3><button class="btn sm" id="sndBtn" type="button">Tap the screen</button></div>
+        <div class="stage"><div class="snd"><div class="spk" id="spk"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H3v6h3l5 4z"/><path id="sndWaves" d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/><path id="sndX" d="m16 9 6 6m0-6-6 6"/></svg></div><span class="pill" id="sndPill">Tap for sound</span><span class="note" id="sndTxt">The browser blocked sound until a first tap</span></div></div>
+        <p class="cap">Only the active reel plays sound. If the browser blocks it, the reel plays muted with a small "Tap for sound" pill.</p>
+      </article>
+      <article class="t w2" id="t-daily">
+        <h3>A daily feed that ends</h3>
+        <div class="stage"><div class="daily"><div class="dots" id="dots"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="row"><div><div class="big" id="dailyTxt">2 of 5</div><span class="note" id="dailySub">today's lessons</span></div><div style="text-align:right"><div class="big mono" id="streak">11</div><span class="note">day streak</span></div></div></div></div>
+        <p class="cap">Today's set ends with "You're all caught up". Streaks and XP reward coming back, not scrolling longer.</p>
+      </article>
+      <article class="t w3" id="t-quiz">
+        <h3>A quick check after the lesson</h3>
+        <div class="stage"><div class="quiz"><b style="font-size:14px">Why does the sky look blue?</b><div id="opts" style="display:flex;flex-direction:column;gap:6px"></div><div class="why" id="why"></div></div></div>
+        <p class="cap">One question per lesson. Right and wrong answers both feed the lesson's quality score.</p>
+      </article>
+      <article class="t w3 full-sm" id="t-qual">
+        <h3>Quality score from what learners do</h3>
+        <div class="stage"><div class="qual"><div class="sls" style="display:flex;flex-direction:column;gap:4px">
+          <label class="sl">Views<input type="range" id="qV" min="0" max="400" value="120"><output id="oV"></output></label>
+          <label class="sl">Watched to end<input type="range" id="qC" min="0" max="100" value="62"><output id="oC"></output></label>
+          <label class="sl">"This clicked"<input type="range" id="qK" min="0" max="60" value="18"><output id="oK"></output></label>
+          <label class="sl">Saved or boosted<input type="range" id="qS" min="0" max="40" value="8"><output id="oS"></output></label>
+        </div><div class="score" id="score"><div><b id="qScore">0</b><small>of 100</small></div></div></div></div>
+        <p class="cap">The real formula from the app. A lesson with few views starts near 50 and only moves as evidence builds, so three views can't beat three hundred.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-h"><h2>Ask</h2><p>Any topic becomes a public lesson with your name on it.</p></div>
+    <div class="grid">
+      <article class="t w2" id="t-ask">
+        <h3>Request a lesson</h3>
+        <div class="stage"><div class="ask"><form id="askForm"><input id="askIn" maxlength="60" value="How do volcanoes erupt?" aria-label="Lesson topic"><button class="btn sm pri" type="submit">Request</button></form><div id="queue" style="display:flex;flex-direction:column;gap:6px"></div></div></div>
+        <p class="cap">Type a topic and it joins the queue with its place in line and an estimated ready time.</p>
+      </article>
+      <article class="t w2" id="t-collab">
+        <div class="row"><h3>Make one together</h3><button class="btn sm" id="collabBtn" type="button">Add a part</button></div>
+        <div class="stage"><div class="parts" id="parts"></div></div>
+        <p class="cap">In a collaboration, friends each add a part. Everyone who adds one is credited on the finished lesson.</p>
+      </article>
+      <article class="t w2 full-sm" id="t-steps">
+        <h3><span class="live"></span>Watch it being made</h3>
+        <div class="stage"><div class="steps"><div class="row"><b id="stepNow" style="font-size:14px"></b><span class="mono note" id="stepClock">0:00</span></div><div class="bar6" id="bar6"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="steplist" id="steplist"></div></div></div>
+        <p class="cap">The request shows each step live, from script to publishing. Then the "Your lesson is live" notification arrives.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-h"><h2>The studio</h2><p>Our own PC turns a topic into a finished, narrated, animated video.</p></div>
+    <div class="grid">
+      <article class="t w4" id="t-lanes">
+        <div class="row"><h3>Two lessons at once, one render at a time</h3><button class="btn sm" id="laneBtn" type="button">Show one at a time</button></div>
+        <div class="stage"><div class="lanes"><div class="lane"><span>Lesson A</span><div class="track" id="trA"></div></div><div class="lane"><span>Lesson B</span><div class="track" id="trB"></div></div>
+          <div class="axis mono"><span>0 min</span><span id="axMid"></span><span id="axEnd"></span></div>
+          <div class="row"><div class="keys"><span><i style="background:var(--violet)"></i>script</span><span><i style="background:var(--teal)"></i>animations</span><span><i style="background:#3a3f4e"></i>waiting</span><span><i style="background:var(--lime)"></i>render</span></div><b class="mono" id="laneRes" style="font-size:13px"></b></div></div></div>
+        <p class="cap">While lesson A renders, lesson B's script and animations are already being written. A lock lets only one render use the CPU at a time.</p>
+      </article>
+      <article class="t w2" id="t-models">
+        <h3>Quick model writes, strong model builds</h3>
+        <div class="stage"><div class="mod"><div class="mbox" id="mA"><b>1 · Script</b>Gemini Hydrogen, medium effort. Fact-checked, 7 timed scenes.</div><div class="mbox" id="mB"><b>2 · Animation code</b>Strong default model. Custom code for every scene.</div></div></div>
+        <p class="cap">The quick pass saves time. If its script fails the format check, the strong model writes it instead.</p>
+      </article>
+      <article class="t w3" id="t-scenes">
+        <h3>Seven scenes, each animated from scratch</h3>
+        <div class="stage"><div class="scenes" id="scenes"></div></div>
+        <p class="cap">Every scene gets its own drawn animation (diagrams, charts, timelines, comparisons), not stock footage or AI-generated clips.</p>
+      </article>
+      <article class="t w3 full-sm" id="t-voice">
+        <h3><span class="live"></span>Voice and word-timed captions</h3>
+        <div class="stage"><div class="voice"><div class="wave" id="wave"></div><div class="kara" id="kara"></div></div></div>
+        <p class="cap">Kokoro speaks in the theme's narrator voice, Whisper times every word, and HyperFrames renders the frames.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-h"><h2>Community</h2><p>Everyone learns from what one person asked.</p></div>
+    <div class="grid">
+      <article class="t w2" id="t-prof">
+        <div class="row"><h3>Profiles like Instagram</h3><button class="btn sm pri" id="followBtn" type="button">Follow</button></div>
+        <div class="stage"><div class="prof"><div style="display:flex;gap:10px;align-items:center"><span class="av" style="width:44px;height:44px;background:var(--spark)">RM</span><div><b>Riya Menon</b><br><span class="note">@riyamenon · <span id="fol">128</span> followers</span></div></div>
+          <div class="stats"><div><b>14</b>lessons</div><div><b>3</b>together</div><div><b>71</b>avg quality</div></div></div></div>
+        <p class="cap">Tap any name to see that person's lessons, newest first. New videos appear on their own.</p>
+      </article>
+      <article class="t w2" id="t-com">
+        <h3><span class="live"></span>Comments everyone sees</h3>
+        <div class="stage"><div class="list" id="com"></div></div>
+        <p class="cap">Discussion is public on every lesson. Anyone can read it, and signed-in students can post.</p>
+      </article>
+      <article class="t w2" id="t-notif">
+        <h3><span class="live"></span>Notifications</h3>
+        <div class="stage"><div class="list" id="notif"></div></div>
+        <p class="cap">Likes, comments, follows, messages and "your lesson is live", with an unread dot on Updates.</p>
+      </article>
+      <article class="t w3" id="t-msg">
+        <h3>Messages between students</h3>
+        <div class="stage"><div class="chat" id="chat"></div></div>
+        <p class="cap">Message anyone from their profile. Only the two people in a conversation can read it.</p>
+      </article>
+      <article class="t w3 full-sm" id="t-admin">
+        <div class="row"><h3>Admin and safety</h3><button class="btn sm" id="revBtn" type="button">Review: off</button></div>
+        <div class="stage"><div class="adm" id="adm"></div></div>
+        <p class="cap">Request text is treated as untrusted and facts are checked. The team can switch on review, retry failed requests, and hide a reported lesson for everyone.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-h"><h2>Under the hood</h2><p>The cloud serves everyone; the heavy work stays on our machine.</p></div>
+    <div class="grid">
+      <article class="t w4" id="t-ring">
+        <h3>The life of one lesson</h3>
+        <div class="stage ring" id="ring"><svg viewBox="0 0 600 250" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="300" cy="125" rx="232" ry="86" fill="none" stroke="#2f3442" stroke-width="2" stroke-dasharray="4 6"/></svg></div>
+        <div class="detail" id="ringDetail"></div>
+        <p class="cap">Tap a stage. Requests wait safely in the queue while the studio PC is off, and are made as soon as it's back.</p>
+      </article>
+      <article class="t w2 full-sm" id="t-where">
+        <h3>What runs where</h3>
+        <div class="stage"><div class="where">
+          <div class="route"><span>The app and feed</span><div class="ln"><i style="background:var(--teal)"></i></div><span class="chip">Vercel</span></div>
+          <div class="route"><span>Accounts, comments</span><div class="ln"><i style="background:var(--teal);animation-delay:.6s"></i></div><span class="chip">Neon Postgres</span></div>
+          <div class="route"><span>Video files</span><div class="ln"><i style="background:var(--teal);animation-delay:1.2s"></i></div><span class="chip">Vercel Blob</span></div>
+          <div class="route"><span>Making videos</span><div class="ln"><i style="background:var(--lime);animation-delay:.3s"></i></div><span class="chip">studio PC</span></div>
+        </div></div>
+        <p class="cap">Watching and the community run in the cloud. Rendering runs on our own PC, which keeps running costs near zero.</p>
+      </article>
+    </div>
+  </section>
+
+  <footer><span>LearnScroll · Next.js 16 · Neon Postgres · Vercel Blob · studio: HyperFrames, Kokoro, Whisper, Antigravity</span><span class="mono">learnscroll-eight.vercel.app</span></footer>
+</div>
+
+<div class="tour" id="tour" hidden role="region" aria-label="Walk-through">
+  <div class="tour-in"><span class="mono note" id="tourStep">1 / 15</span><p id="tourText" aria-live="polite"></p>
+    <div class="ctl"><button class="btn sm" id="tourPrev" type="button">← Back</button><button class="btn sm" id="tourPause" type="button">Pause</button><button class="btn sm pri" id="tourNext" type="button">Next →</button><button class="btn sm" id="tourClose" type="button" aria-label="Close walk-through">✕</button></div></div>
+  <div class="prog"><i id="tourProg"></i></div>
+</div>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let running = false; const jobs = [];
+const every = (ms, fn) => { const j = { ms, fn, id: 0 }; jobs.push(j); return j; };
+function setMotion(on) {
+  running = on; root.classList.toggle("still", !on);
+  jobs.forEach((j) => { clearInterval(j.id); j.id = on ? setInterval(j.fn, j.ms) : 0; });
+  $("motionBtn").textContent = on ? "Pause animations" : "Play animations";
+  $("motionBtn").setAttribute("aria-pressed", String(on));
+  if (!on && reduce) $("motionNote").textContent = "Your device asks for less motion, so animations start paused. Names and numbers in the tiles are examples.";
+}
+$("motionBtn").addEventListener("click", () => setMotion(!running));
+
+// ---- reel feed ----
+const REELS = [["Why the sky is blue", "#2b59c3", "#5ee6d0", "Sunlight scatters off air molecules"], ["How continents form", "#7a3e1d", "#ffc23d", "Plates melt and rise as new crust"], ["What an API is", "#3d2a8f", "#8f7dff", "One program asking another for data"], ["LTV vs CAC", "#1f5f3a", "#c6f45e", "What a customer is worth to a business"]];
+$("strip").innerHTML = REELS.map(([t, a, b, c]) => `<div class="reel" style="background:linear-gradient(160deg,${a},${b})"><small>LearnScroll</small><b>${t}</b></div>`).join("");
+let ri = 0, wi = 0;
+function showReel() { $("strip").style.transform = `translateY(-${ri * 204}px)`; wi = 0; drawCap(); }
+function drawCap() { const w = REELS[ri][3].split(" "); $("capline").innerHTML = w.map((x, i) => `<span class="${i === wi % w.length ? "on" : ""}">${x}</span>`).join(" "); }
+$("swipeBtn").addEventListener("click", () => { ri = (ri + 1) % REELS.length; showReel(); });
+showReel();
+every(420, () => { wi++; drawCap(); });
+every(4200, () => { ri = (ri + 1) % REELS.length; showReel(); });
+
+// ---- sound ----
+let soundOn = false;
+function drawSound() { $("spk").classList.toggle("on", soundOn); $("sndWaves").style.display = soundOn ? "" : "none"; $("sndX").style.display = soundOn ? "none" : "";
+  $("sndPill").style.opacity = soundOn ? 0 : 1; $("sndTxt").textContent = soundOn ? "Sound on. The next reel keeps it." : "The browser blocked sound until a first tap"; }
+$("sndBtn").addEventListener("click", () => { soundOn = !soundOn; $("sndBtn").textContent = soundOn ? "New visit" : "Tap the screen"; drawSound(); });
+drawSound(); every(3400, () => { soundOn = !soundOn; drawSound(); });
+
+// ---- daily ----
+let watched = 2, streak = 11;
+function drawDaily() { [...$("dots").children].forEach((d, i) => d.classList.toggle("on", i < watched));
+  $("dailyTxt").textContent = watched >= 5 ? "All caught up" : `${watched} of 5`; $("dailySub").textContent = watched >= 5 ? "come back tomorrow" : "today's lessons"; $("streak").textContent = streak; }
+drawDaily(); every(1500, () => { watched++; if (watched === 5) streak++; if (watched > 6) watched = 0; drawDaily(); });
+
+// ---- quiz ----
+const OPTS = [["The sky reflects the ocean", false], ["Air scatters short blue wavelengths the most", true], ["Ozone is a blue gas", false]];
+let quizAuto = true;
+$("opts").innerHTML = OPTS.map(([t], i) => `<button class="opt" type="button" data-i="${i}">${t}</button>`).join("");
+const optEls = [...$("opts").children];
+function answer(i) { optEls.forEach((o, j) => { o.classList.toggle("right", i !== null && OPTS[j][1]); o.classList.toggle("wrong", i === j && !OPTS[j][1]); });
+  $("why").textContent = i === null ? "" : OPTS[i][1] ? "Right. Rayleigh scattering bends blue light around the sky." : "Not quite. Blue light scatters off air molecules far more than red."; }
+optEls.forEach((o) => o.addEventListener("click", () => { quizAuto = false; answer(+o.dataset.i); }));
+let qa = 0; every(1700, () => { if (!quizAuto) return; qa = (qa + 1) % 4; answer(qa === 0 ? null : qa === 1 ? 0 : qa === 2 ? 1 : null); });
+
+// ---- quality (same formula as qualityFromCounters in the app) ----
+function quality(c) { const views = Math.max(0, c.view), k = 8, rate = (n, p) => (n + p * k) / (views + k);
+  const completion = Math.min(1, rate(c.complete, 0.55)), clicked = Math.min(1, rate(c.click, 0.12)), kept = Math.min(1, rate(c.save, 0.06)), talk = Math.min(1, rate(0, 0.03)), quiz = (0.65 * 6) / 6;
+  const s = 100 * (0.4 * completion + 0.25 * Math.min(1, clicked / 0.3) + 0.15 * quiz + 0.12 * Math.min(1, kept / 0.15) + 0.08 * Math.min(1, talk / 0.08));
+  return Math.round(Math.max(0, Math.min(100, s))); }
+function drawQual() { const V = +$("qV").value, C = +$("qC").value / 100, K = +$("qK").value / 100, S = +$("qS").value / 100;
+  $("oV").textContent = V; $("oC").textContent = Math.round(C * 100) + "%"; $("oK").textContent = Math.round(K * 100) + "%"; $("oS").textContent = Math.round(S * 100) + "%";
+  const q = quality({ view: V, complete: C * V, click: K * V, save: S * V }); $("qScore").textContent = q; $("score").style.setProperty("--p", q); }
+["qV", "qC", "qK", "qS"].forEach((id) => $(id).addEventListener("input", drawQual)); drawQual();
+
+// ---- ask ----
+const queue = [["What is inflation?", "Arjun"], ["How vaccines train the body", "Meera"]];
+function drawQueue() { $("queue").innerHTML = queue.slice(-3).map(([t, who], i, a) => { const pos = queue.length - a.length + i + 1;
+  return `<div class="q-item fade"><span>${esc(t)} <small class="note">· ${esc(who)}</small></span><span class="mono note">#${pos} · ~${pos * 5} min</span></div>`; }).join(""); }
+$("askForm").addEventListener("submit", (e) => { e.preventDefault(); const v = $("askIn").value.trim(); if (!v) return; queue.push([v, "You"]); $("askIn").value = ""; drawQueue(); });
+drawQueue();
+
+// ---- collab ----
+const PARTS = [["Hook", "Riya", "Why does a volcano not explode every day?"], ["Explanation", "Arjun", "Magma rises when pressure beats the rock above"], ["Real example", "Meera", "Mount St. Helens, 1980"], ["Facts", "Kabir", "About 1,350 active volcanoes on Earth"], ["Visual idea", "Riya", "Cut-away mountain filling up like a bottle"]];
+let filled = 2;
+function drawParts() { $("parts").innerHTML = PARTS.map(([p, w, t], i) => `<div class="part"><b>${p}</b><span class="${i < filled ? "on" : ""}">${i < filled ? `${w}: ${t}` : "open for anyone"}</span></div>`).join("") +
+  `<span class="note" style="font-size:12px">Credits: ${[...new Set(PARTS.slice(0, filled).map((x) => x[1]))].join(", ") || "none yet"}</span>`; }
+$("collabBtn").addEventListener("click", () => { filled = filled >= 5 ? 0 : filled + 1; drawParts(); });
+drawParts(); every(2200, () => { filled = filled >= 5 ? 0 : filled + 1; drawParts(); });
+
+// ---- steps ----
+const STEPS = ["Writing the script", "Building animations", "Recording the voice", "Timing captions", "Rendering the video", "Publishing"];
+const STEP_AT = [0, 50, 170, 200, 215, 300, 320]; let sec = 0;
+function drawSteps() { let k = STEP_AT.findIndex((a, i) => sec >= a && sec < STEP_AT[i + 1]); if (k < 0 || k > 5) k = 6;
+  [...$("bar6").children].forEach((b, i) => b.classList.toggle("on", i <= k && k < 6 || k === 6));
+  $("stepNow").textContent = k === 6 ? "Live in the feed" : STEPS[k]; $("stepClock").textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  $("steplist").innerHTML = STEPS.map((s, i) => `<span class="${i < k ? "done" : i === k ? "now" : ""}">${i < k || k === 6 ? "✓" : i === k ? "›" : "·"} ${s}</span>`).join(""); }
+drawSteps(); every(120, () => { sec += 3; if (sec > 345) sec = 0; drawSteps(); });
+
+// ---- lanes ----
+const PAR = { A: [["script", 0, 2], ["anim", 2, 7], ["render", 7, 11]], B: [["script", 0.5, 2.5], ["anim", 2.5, 8], ["wait", 8, 11], ["render", 11, 15]], end: 15 };
+const SEQ = { A: [["script", 0, 2], ["anim", 2, 7], ["render", 7, 11]], B: [["wait", 0, 11], ["script", 11, 13], ["anim", 13, 18], ["render", 18, 22]], end: 22 };
+let seq = false, play = 0;
+function drawLanes() { const d = seq ? SEQ : PAR, span = 22;
+  ["A", "B"].forEach((k) => { $("tr" + k).innerHTML = d[k].map(([c, a, b]) => `<i class="seg ${c}" style="left:${(a / span) * 100}%;width:${((b - a) / span) * 100}%"></i>`).join("") + `<i class="head" style="left:${(play / span) * 100}%"></i>`; });
+  $("axMid").textContent = "11 min"; $("axEnd").textContent = "22 min";
+  $("laneRes").textContent = `Both live after ${d.end} min`; $("laneBtn").textContent = seq ? "Show two at once" : "Show one at a time"; }
+$("laneBtn").addEventListener("click", () => { seq = !seq; play = 0; drawLanes(); });
+drawLanes(); every(150, () => { play += 0.15; if (play > 22) play = 0; drawLanes(); });
+
+// ---- models ----
+let mk = 0; function drawMod() { $("mA").classList.toggle("on", mk === 0); $("mB").classList.toggle("on", mk === 1); }
+drawMod(); every(2000, () => { mk = 1 - mk; drawMod(); });
+
+// ---- scenes ----
+const SC = [["Hook", "0–5s", '<circle cx="20" cy="20" r="11" fill="#ffc23d"/><path d="M14 20h12M20 14v12" stroke="#0b0c10" stroke-width="3"/>'],
+  ["Idea", "5–11s", '<rect x="7" y="9" width="26" height="22" rx="4" fill="#8f7dff"/><path d="M12 16h16M12 22h10" stroke="#fff" stroke-width="2.5"/>'],
+  ["How", "11–17s", '<circle cx="11" cy="20" r="5" fill="#5ee6d0"/><circle cx="29" cy="20" r="5" fill="#5ee6d0"/><path d="M16 20h8" stroke="#5ee6d0" stroke-width="3"/>'],
+  ["Example", "17–23s", '<path d="M6 32 16 14l7 11 5-6 6 13z" fill="#c6f45e"/>'],
+  ["Numbers", "23–28s", '<rect x="8" y="22" width="6" height="10" fill="#c6f45e"/><rect x="17" y="15" width="6" height="17" fill="#c6f45e"/><rect x="26" y="8" width="6" height="24" fill="#c6f45e"/>'],
+  ["Myth", "28–33s", '<circle cx="20" cy="20" r="12" fill="none" stroke="#ff5d6c" stroke-width="3"/><path d="m13 13 14 14" stroke="#ff5d6c" stroke-width="3"/>'],
+  ["Takeaway", "33–38s", '<path d="m10 21 7 7 14-15" fill="none" stroke="#c6f45e" stroke-width="4"/>']];
+$("scenes").innerHTML = SC.map(([n, t, g]) => `<div class="sc"><svg viewBox="0 0 40 40" aria-hidden="true">${g}</svg><div><div>${n}</div><em>${t}</em></div></div>`).join("");
+const scEls = [...$("scenes").children]; let sk = 0;
+const drawSc = () => scEls.forEach((e, i) => e.classList.toggle("on", i === sk)); drawSc(); every(900, () => { sk = (sk + 1) % 7; drawSc(); });
+
+// ---- voice ----
+const wave = $("wave"); const bars = []; for (let i = 0; i < 40; i++) { const b = document.createElement("i"); b.style.setProperty("--h", 20 + 40 * Math.abs(Math.sin(i * 0.6)) + "%"); wave.appendChild(b); bars.push(b); }
+const WORDS = "Sunlight hits the air and the short blue waves bounce everywhere".split(" "); let kw = 0, ph = 0;
+function drawKara() { $("kara").innerHTML = WORDS.map((w, i) => `<span class="${i < kw ? "said" : i === kw ? "on" : ""}">${w}</span>`).join(" "); }
+drawKara(); every(380, () => { kw = (kw + 1) % (WORDS.length + 2); drawKara(); });
+every(110, () => { ph += 0.4; bars.forEach((b, i) => b.style.setProperty("--h", Math.max(8, Math.round((0.4 + 0.6 * Math.abs(Math.sin(ph * 0.3))) * (25 + 70 * Math.abs(Math.sin(i * 0.5 + ph)) * Math.random()))) + "%")); });
+
+// ---- profile ----
+let following = false; $("followBtn").addEventListener("click", () => { following = !following; $("fol").textContent = following ? 129 : 128;
+  $("followBtn").textContent = following ? "Following" : "Follow"; $("followBtn").classList.toggle("pri", !following); });
+
+// ---- comments / notifications / chat / admin ----
+const COLORS = ["#ffc23d", "#8f7dff", "#5ee6d0", "#c6f45e", "#ff5d6c"];
+const avatar = (n, i, s = 26) => `<span class="av" style="width:${s}px;height:${s}px;font-size:${s / 2.4}px;background:${COLORS[i % 5]}">${n.split(" ").map((x) => x[0]).join("")}</span>`;
+const COM = [["Arjun K", "So that's why sunsets are red?"], ["Meera S", "The scattering animation made it click"], ["Kabir R", "Can someone do one on rainbows next?"], ["Riya M", "Started a collab for rainbows!"]];
+let ci = 0; function drawCom() { const a = [0, 1, 2].map((k) => COM[(ci + k) % COM.length]);
+  $("com").innerHTML = a.map(([n, t], k) => `<div class="li fade">${avatar(n, ci + k)}<p><b>${n}</b> <small>${k === 2 ? "now" : `${(2 - k) * 3}m`}</small><br>${t}</p></div>`).join(""); }
+drawCom(); every(2600, () => { ci++; drawCom(); });
+const NOT = [["Meera S", "clicked your lesson How continents form"], ["Arjun K", "commented: great example!"], ["Kabir R", "started following you"], ["Riya M", "sent you a message"], ["LearnScroll", "Your lesson How volcanoes erupt is live"]];
+let ni = 0; function drawNot() { const a = [0, 1, 2].map((k) => NOT[(ni + k) % NOT.length]);
+  $("notif").innerHTML = a.map(([n, t], k) => `<div class="li fade">${avatar(n, ni + k)}<p><b>${n}</b> ${t}</p>${k === 2 ? '<i class="unread"></i>' : ""}</div>`).join(""); }
+drawNot(); every(2300, () => { ni++; drawNot(); });
+const CHAT = [["them", "Loved your lesson on continents!"], ["me", "Thanks! Want to make the volcano one together?"], ["them", "Yes, I'll add the hook and the example"], ["me", "Started it. Link is on my profile"]];
+let hi = 1; function drawChat() { $("chat").innerHTML = CHAT.slice(0, hi + 1).slice(-3).map(([w, t]) => `<div class="${w} fade">${t}</div>`).join(""); }
+drawChat(); every(2000, () => { hi = (hi + 1) % CHAT.length; drawChat(); });
+let review = false; const ADM = [["How do black holes form?", "Arjun"], ["What is compound interest?", "Meera"], ["Why do cats purr?", "Kabir"]];
+function drawAdm() { $("adm").innerHTML = ADM.map(([t, w], i) => `<div class="ar"><span>${t} <small class="note">· ${w}</small></span><span class="chip">${review ? (i === 0 ? "approve?" : "waiting for review") : i === 0 ? "being made" : "in line #" + i}</span></div>`).join("") +
+  `<div class="ar"><span>Reported: "A wrong fact at 0:21"</span><span class="chip" style="color:var(--danger)">hide lesson</span></div>`; $("revBtn").textContent = review ? "Review: on" : "Review: off"; }
+$("revBtn").addEventListener("click", () => { review = !review; drawAdm(); }); drawAdm();
+
+// ---- ring ----
+const RING = [["Ask", "a topic or a collab", "A student types a topic, or friends fill a collaboration's five parts."],
+  ["Queue", "saved in the cloud", "The request is saved in Neon Postgres with its place in line. Review can hold it for the team first."],
+  ["Studio", "our PC claims it", "The studio PC checks in every 30 seconds, claims the next request and starts on it, two at a time."],
+  ["Make", "script → render", "Script, custom animations, voice, captions and render, each step shown live to the student."],
+  ["Publish", "upload and credit", "The video and poster upload to Vercel Blob and the lesson goes live with the student's name on it."],
+  ["Learn", "feed, notify, score", "It enters everyone's feed, the student is notified, and learners' behaviour sets its quality score."]];
+let rk = 0, ringAuto = true;
+const nodes = RING.map(([b, s], i) => { const a = -Math.PI / 2 + i * (2 * Math.PI / RING.length); const n = document.createElement("div"); n.className = "node"; n.tabIndex = 0; n.setAttribute("role", "button");
+  n.style.left = 50 + Math.cos(a) * 38.5 + "%"; n.style.top = 50 + Math.sin(a) * 34 + "%"; n.innerHTML = `<span class="c">${i + 1}</span><b>${b}</b><small>${s}</small>`;
+  const go = () => { ringAuto = false; showRing(i); }; n.addEventListener("click", go); n.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+  $("ring").appendChild(n); return n; });
+function showRing(i) { rk = i; nodes.forEach((n, j) => n.classList.toggle("on", j === i)); $("ringDetail").innerHTML = `<b>${RING[i][0]}.</b> ${RING[i][2]}`; }
+showRing(0); every(2400, () => { if (ringAuto) showRing((rk + 1) % RING.length); });
+
+// ---- walk-through ----
+const TOUR = [["t-ask", "A student types a topic: \"How do volcanoes erupt?\" It joins the queue with an estimated time."],
+  ["t-collab", "Or friends build it together: each adds a part, and everyone is credited."],
+  ["t-ring", "The request is saved in the cloud, and our studio PC claims it within seconds."],
+  ["t-models", "A quick model writes a fact-checked, 7-scene script."],
+  ["t-scenes", "A strong model writes a custom animation for every scene."],
+  ["t-voice", "The narrator records the voice and every caption word is timed."],
+  ["t-lanes", "Two lessons are made at once, so the queue moves almost twice as fast."],
+  ["t-steps", "The student watches each step live, then gets \"Your lesson is live\"."],
+  ["t-feed", "The lesson enters everyone's feed, credited to the student."],
+  ["t-sound", "It plays with sound and captions on the reel you're watching."],
+  ["t-quiz", "A quick check confirms the idea landed."],
+  ["t-qual", "What learners do sets the quality score, so good lessons rise."],
+  ["t-com", "Others discuss it in public comments."],
+  ["t-notif", "The creator is notified of every like, comment and follow."],
+  ["t-daily", "And the daily feed ends, so learning never turns into doomscrolling."]];
+let ti = -1, tourT = 0, tourPaused = false;
+function show(i) { document.querySelectorAll(".t.focus").forEach((e) => e.classList.remove("focus")); ti = (i + TOUR.length) % TOUR.length;
+  const [id, text] = TOUR[ti]; const el = $(id); el.classList.add("focus"); el.scrollIntoView({ behavior: running ? "smooth" : "auto", block: "center" });
+  $("tourText").textContent = text; $("tourStep").textContent = `${ti + 1} / ${TOUR.length}`; $("tourProg").style.width = ((ti + 1) / TOUR.length) * 100 + "%";
+  if (id === "t-steps") sec = 0; if (id === "t-lanes") { seq = false; play = 0; drawLanes(); } }
+function restartTimer() { clearInterval(tourT); if (!tourPaused) tourT = setInterval(() => { if (ti >= TOUR.length - 1) endTour(); else show(ti + 1); }, 5600); }
+function startTour() { $("tour").hidden = false; document.body.classList.add("touring"); tourPaused = false; $("tourPause").textContent = "Pause"; if (!running) setMotion(true); show(0); restartTimer(); }
+function endTour() { clearInterval(tourT); $("tour").hidden = true; document.body.classList.remove("touring"); document.querySelectorAll(".t.focus").forEach((e) => e.classList.remove("focus")); $("tourBtn").focus(); }
+$("tourBtn").addEventListener("click", startTour);
+$("tourNext").addEventListener("click", () => { show(ti + 1); restartTimer(); });
+$("tourPrev").addEventListener("click", () => { show(ti - 1); restartTimer(); });
+$("tourPause").addEventListener("click", () => { tourPaused = !tourPaused; $("tourPause").textContent = tourPaused ? "Resume" : "Pause"; restartTimer(); });
+$("tourClose").addEventListener("click", endTour);
+addEventListener("keydown", (e) => { if ($("tour").hidden) return; if (e.key === "Escape") endTour(); else if (e.key === "ArrowRight") $("tourNext").click(); else if (e.key === "ArrowLeft") $("tourPrev").click(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && running) jobs.forEach((j) => { clearInterval(j.id); j.id = 0; }); else if (!document.hidden && running) setMotion(true); });
+setMotion(!reduce);
+}
+</script>
+</body></html>
