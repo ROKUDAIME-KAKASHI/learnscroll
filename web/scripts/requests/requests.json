@@ -130,5 +130,38 @@
     "kind": "solo",
     "startedAt": "2026-12-04T05:13:57.379773Z",
     "finishedAt": "2026-12-04T05:19:00.267067Z"
+  },
+  {
+    "id": "clip-tech-smxpv9m90",
+    "title": "How GPS finds you",
+    "topicId": "topic-tech",
+    "author": "LearnScroll studio",
+    "submittedAt": "2026-12-16T08:26:38.436Z",
+    "status": "published",
+    "kind": "solo",
+    "startedAt": "2026-12-16T08:26:43.868875Z",
+    "tags": [
+      "gps",
+      "satellites",
+      "physics",
+      "technology",
+      "navigation"
+    ],
+    "finishedAt": "2026-12-16T08:30:51.707021Z",
+    "timings": {
+      "script": 40.1,
+      "animating": 95.3,
+      "voice": 0.2,
+      "captions": 0.0,
+      "rendering": 112.2,
+      "total": 247.9,
+      "voice_early": 58.1
+    },
+    "tokens": {
+      "fresh": 55668,
+      "cached": 238409,
+      "output": 15333,
+      "calls": 8
+    }
   }
 ]
