@@ -220,6 +220,7 @@ function Dashboard({
             requests={requests}
             reports={overview.reports}
             timingStats={overview.timingStats}
+            tokenStats={overview.tokenStats}
             now={now}
             onAct={onAct}
             loadBrief={loadBrief}

@@ -1,6 +1,6 @@
 import { authorized, getStore } from '@/lib/server/store';
 import { notifyPublished } from '@/lib/server/social';
-import { isStudioStage, sanitizeTags, sanitizeTimings } from '@/lib/requestTypes';
+import { isStudioStage, sanitizeTags, sanitizeTimings, sanitizeTokens } from '@/lib/requestTypes';
 
 /**
  * Studio PC job queue (hosted mode). All calls need Authorization: Bearer STUDIO_TOKEN.
@@ -8,7 +8,8 @@ import { isStudioStage, sanitizeTags, sanitizeTimings } from '@/lib/requestTypes
  * POST { action: "claim" }                                   -> oldest queued request + its brief, marked in_production
  * POST { action: "progress", id, stage }                      -> current step shown to the student (only while in_production)
  * POST { action: "done", id, videoUrl, posterUrl?, timings?, tags? } -> published (timings: stage -> seconds; tags: concept words)
- * POST { action: "failed", id, note, timings? }              -> declined, with a short reason the student sees
+ * POST { action: "failed", id, note, timings?, tokens? }     -> declined, with a short reason the student sees
+ * (tokens: the agent's use for this video, {fresh, cached, output, calls}; shown on the admin page)
  */
 export async function POST(request: Request) {
   if (!authorized(request, 'STUDIO_TOKEN')) return Response.json({ error: 'unauthorized' }, { status: 401 });
@@ -33,13 +34,14 @@ export async function POST(request: Request) {
   if (!id) return Response.json({ error: 'missing id' }, { status: 400 });
 
   const timings = sanitizeTimings(b.timings);
+  const tokens = sanitizeTokens(b.tokens);
 
   if (b.action === 'done') {
     const videoUrl = typeof b.videoUrl === 'string' ? b.videoUrl : '';
     if (!/^https:\/\//.test(videoUrl)) return Response.json({ error: 'videoUrl must be an https URL' }, { status: 400 });
     const posterUrl = typeof b.posterUrl === 'string' && /^https:\/\//.test(b.posterUrl) ? b.posterUrl : undefined;
     const tags = sanitizeTags(b.tags);
-    const saved = await store.updateRequest(id, { status: 'published', finishedAt: now, videoUrl, posterUrl, note: undefined, stage: undefined, ...(timings ? { timings } : {}), ...(tags ? { tags } : {}) });
+    const saved = await store.updateRequest(id, { status: 'published', finishedAt: now, videoUrl, posterUrl, note: undefined, stage: undefined, ...(timings ? { timings } : {}), ...(tags ? { tags } : {}), ...(tokens ? { tokens } : {}) });
     // tell the credited students their lesson is live (never blocks the studio's upload)
     if (saved) await notifyPublished(saved).catch(() => undefined);
     return Response.json({ request: saved });
@@ -47,7 +49,7 @@ export async function POST(request: Request) {
 
   if (b.action === 'failed') {
     const note = typeof b.note === 'string' ? b.note.slice(0, 120) : 'The studio could not finish this one.';
-    const saved = await store.updateRequest(id, { status: 'declined', finishedAt: now, note, stage: undefined, ...(timings ? { timings } : {}) });
+    const saved = await store.updateRequest(id, { status: 'declined', finishedAt: now, note, stage: undefined, ...(timings ? { timings } : {}), ...(tokens ? { tokens } : {}) });
     return Response.json({ request: saved });
   }
 

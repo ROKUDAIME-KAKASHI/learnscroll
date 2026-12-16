@@ -20,12 +20,16 @@ to N requests in flight. Scripts and animations run side by side, but only ONE r
 (a cross-process lock in render_script_episodes.py), so a job whose animations are done waits for the
 render slot while the other one renders.
 
-Each job is two agent runs: (A) the script (only if the brief has no complete 7-scene script) on a faster
-model, then (B) animations + check + preview + render + publish on the default/strong model. If A fails to
-produce a valid script, B writes it too (the old single-prompt behaviour). The total `--timeout` (default
-1500 s) is shared; A gets at most a third.
-  LS_SCRIPT_MODEL  model for run A (default: agy gemini-4-hydrogen-medium, claude sonnet)
-  LS_BUILD_MODEL   model for run B (default: the CLI's own default, no --model flag)
+Each job is ONE agent run (script if the brief lacks one, then bespoke animations) that stops as soon as
+`--check` passes. Everything after that is plain Python, with no tokens spent: the worker re-runs `--check`,
+renders a `--preview` and flags any scene that comes out empty, then renders, copies and publishes. If a
+check or the render fails, the agent gets one short fix-up run with just the error. Agent runs that wait
+on renders were most of the token bill (each wait re-reads the whole conversation). The voice is still
+recorded in parallel: as soon as the script appears in the brief, the narration is recorded while the
+agent writes the animations. The total `--timeout` (default 1500 s) covers the whole job.
+  LS_BUILD_MODEL   model for the agent run (default: the CLI's own default, no --model flag)
+Token use per video (agy only) is read from agy's conversation records (scripts/agent_usage.py), logged,
+and stored with the request (local: requests.json; hosted: sent with done/failed) for the admin page.
 
 Progress stages shown in the app (Writing the script, Building animations, Waiting for the render slot,
 Recording the voice, Timing captions, Rendering the video, Publishing): the worker and
@@ -33,6 +37,7 @@ render_script_episodes.py write web/scripts/requests/progress/<clip-id>.json; a 
 forwards changes to the app every ~3 s (hosted: POST /api/studio/jobs {action: "progress"}; local: requests.json).
 """
 import argparse
+import contextlib
 import ctypes
 import json
 import os
@@ -42,6 +47,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections import deque
 from pathlib import Path
 
 SCRIPTS_HERE = Path(__file__).resolve().parent
@@ -49,11 +55,15 @@ ENGINE_ROOT = SCRIPTS_HERE.parent
 REPO_ROOT = ENGINE_ROOT.parent
 sys.path.insert(0, str(SCRIPTS_HERE))
 
+import agent_usage  # noqa: E402
 from render_script_episodes import (  # noqa: E402
+    _INDEX_THREAD_LOCK,
+    INDEX_LOCK_FILE,
     REQUESTS_DIR,
     WEB_VIDEOS_DIR,
     clear_stage,
     episode_tags,
+    file_lock,
     read_stage,
     set_request_stage,
     set_request_status,
@@ -71,7 +81,8 @@ DEFAULT_TIMEOUT_SEC = 1500
 DEFAULT_PARALLEL = 2
 MAX_PARALLEL = 3
 STAGE_POLL_SEC = 3.0
-DEFAULT_SCRIPT_MODELS = {"agy": "gemini-4-hydrogen-medium", "claude": "sonnet"}
+EMPTY_SCENE_STD = 8.0   # a preview frame this flat is background only (healthy scenes measure 12+)
+PROBLEM_CHARS = 2500    # how much error text a fix-up run gets
 
 _PRINT_LOCK = threading.Lock()
 _LIVE_PROCS: set = set()
@@ -212,55 +223,40 @@ def _prompt_header(clip_id: str, title: str, rel_brief: str, may_edit_episode: b
     )
 
 
-def build_prompt(clip_id: str, title: str, brief_path: Path, phase: str = "all") -> str:
-    """Build the non-interactive prompt for the CLI agent.
+def build_prompt(clip_id: str, title: str, brief_path: Path, problems: str = "") -> str:
+    """The non-interactive prompt for the agent.
 
-    phase "script": steps 1-2 only (read, fact-check, write the 7-scene script into the brief).
-    phase "build":  scaffold, bespoke animations, check, preview, render, publish (the script already exists).
-    phase "all":    everything (the old single-run prompt; also the fallback when the script run failed).
+    Without `problems`: the one main run (script if needed, then bespoke animations), stopping at `--check`.
+    With `problems`: a short fix-up run that repairs only what the automatic checks or the render reported.
+    Either way the agent never previews, renders or publishes: the worker does that without spending tokens.
     """
     rel_brief = brief_path.relative_to(REPO_ROOT).as_posix()
     heading = f"## Episode N (`{clip_id}`): <Title>"
-    write_script = (
-        f"If `{rel_brief}` is only a topic or lacks 7 timed scenes with visual directions, "
-        f"research/write a factual 7-scene script in `script.md` format directly into `{rel_brief}` "
-        f"(keep the exact `{clip_id}` heading, i.e. `{heading}`)."
-    )
-    build_steps = (
-        f"In `free-explainer-engine/`, scaffold `episodes/{clip_id}.py` with "
-        f"`.venv\\Scripts\\python.exe scripts\\render_script_episodes.py --pack requests --scaffold {clip_id}` "
-        f"(if it doesn't exist yet) and implement bespoke animations for every scene.\n"
-        f"{{n}}. Run `--check`, `--preview` (inspect the contact sheet), and render with "
-        f"`.venv\\Scripts\\python.exe scripts\\render_script_episodes.py --pack requests --ids {clip_id} --copy-to-web`.\n"
-        f"{{m}}. Confirm `web/public/videos/{clip_id}.mp4` exists and run "
-        f"`.venv\\Scripts\\python.exe scripts\\render_script_episodes.py --set-status {clip_id} published`."
-    )
-    read_step = f"1. Read `{rel_brief}` and `.agents/skills/new-explainer-video/SKILL.md`.\n"
-
-    if phase == "script":
-        return (
-            _prompt_header(clip_id, title, rel_brief, may_edit_episode=False)
-            + read_step
-            + f"2. {write_script} Do not scaffold, animate or render: a later step does that. "
-            f"You are done when `{rel_brief}` holds the complete 7-scene script."
-        )
-    if phase == "build":
+    check = f"`.venv\\Scripts\\python.exe scripts\\render_script_episodes.py --pack requests --check --ids {clip_id}`"
+    stop = ("Stop as soon as `--check` prints OK. Do NOT run `--preview`, render, copy files or set the status, and "
+            "do not wait for background tasks: the studio previews, renders and publishes automatically. "
+            "Do not read back files you just wrote, and keep your messages short.")
+    if problems:
         return (
             _prompt_header(clip_id, title, rel_brief, may_edit_episode=True)
-            + read_step
-            + f"   `{rel_brief}` already holds the 7-scene script: keep it, changing it only to fix a factual or format error.\n"
-            + "2. " + build_steps.format(n=3, m=4)
+            + f"The script in `{rel_brief}` and `free-explainer-engine/episodes/{clip_id}.py` already exist, but the "
+            f"studio's automatic checks found these problems:\n```\n{problems[-PROBLEM_CHARS:]}\n```\n"
+            f"Fix only what is needed (usually in `episodes/{clip_id}.py`), then run {check} from "
+            f"`free-explainer-engine/` until it prints OK.\n" + stop
         )
     return (
         _prompt_header(clip_id, title, rel_brief, may_edit_episode=True)
-        + read_step
-        + f"2. {write_script}\n"
-        + "3. " + build_steps.format(n=4, m=5)
+        + f"1. Read `{rel_brief}` and `.agents/skills/new-explainer-video/SKILL.md`.\n"
+        f"2. If `{rel_brief}` is only a topic or lacks 7 timed scenes with visual directions, research/write a "
+        f"factual 7-scene script in `script.md` format directly into `{rel_brief}` (keep the exact heading "
+        f"`{heading}`, and include the `**Tags**:` line). Write the script first: the studio records the voice "
+        f"from it while you animate. If a complete script is already there, keep it, changing it only to fix a "
+        f"factual or format error.\n"
+        f"3. In `free-explainer-engine/`, scaffold `episodes/{clip_id}.py` with "
+        f"`.venv\\Scripts\\python.exe scripts\\render_script_episodes.py --pack requests --scaffold {clip_id}` "
+        f"(if it doesn't exist yet) and implement bespoke animations for every scene.\n"
+        f"4. Run {check} and fix any errors.\n" + stop
     )
-
-
-def script_model(flavor: str) -> str | None:
-    return os.environ.get("LS_SCRIPT_MODEL", "").strip() or DEFAULT_SCRIPT_MODELS.get(flavor)
 
 
 def build_model(flavor: str) -> str | None:
@@ -297,16 +293,36 @@ def kill_live_procs() -> None:
         _kill_tree(p)
 
 
-def run_cli(cmd: list[str], timeout_sec: float, label: str) -> int:
-    """Run an agent CLI, prefixing its output lines with [label] (jobs run in parallel).
-    On timeout the whole process tree is killed and subprocess.TimeoutExpired is raised."""
-    proc = subprocess.Popen(cmd, cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-    with _LIVE_LOCK:
-        _LIVE_PROCS.add(proc)
+_CONV_LOCK = threading.Lock()  # one agent start at a time, so each new agy conversation file maps to its job
+
+
+def run_cli(cmd: list[str], timeout_sec: float, label: str, cwd: Path = REPO_ROOT,
+            tail: deque | None = None, track: list[str] | None = None) -> int:
+    """Run a command (agent CLI or engine script), prefixing its output lines with [label] (jobs run in parallel).
+
+    `tail` collects the last output lines (for error reports); `track` receives the name of the agy
+    conversation file this run creates (for its token count). On timeout the whole process tree is
+    killed and subprocess.TimeoutExpired is raised."""
+    lock = _CONV_LOCK if track is not None else contextlib.nullcontext()
+    with lock:
+        before = agent_usage.conversation_files() if track is not None else set()
+        proc = subprocess.Popen(cmd, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        with _LIVE_LOCK:
+            _LIVE_PROCS.add(proc)
+        if track is not None:  # wait (briefly) for agy to create its conversation file
+            until = time.monotonic() + 45
+            while time.monotonic() < until:
+                new = agent_usage.conversation_files() - before
+                if new or proc.poll() is not None:
+                    track.extend(sorted(new))
+                    break
+                time.sleep(0.5)
 
     def pump() -> None:
         for line in proc.stdout:  # type: ignore[union-attr]
+            if tail is not None:
+                tail.append(line.rstrip())
             log(f"[{label}] {line.rstrip()}")
 
     reader = threading.Thread(target=pump, daemon=True)
@@ -327,68 +343,143 @@ def run_cli(cmd: list[str], timeout_sec: float, label: str) -> int:
 
 class VoicePrewarm(threading.Thread):
     """Records a clip's narration and caption timings (render_script_episodes.py --prewarm-voice) while the
-    build run writes the animations. The voice only needs the script, so the render later finds it cached.
-    Failure is harmless: the render records the voice itself."""
+    agent writes the animations. It waits until the brief holds a complete script (checking every few
+    seconds; it also moves the app's progress from "Writing the script" to "Building animations"), and gives
+    up if the agent finishes first. The render later finds the voice cached. Failure is harmless: the
+    render records the voice itself."""
 
-    def __init__(self, clip_id: str, timeout_sec: float):
+    def __init__(self, clip_id: str, brief_path: Path, timeout_sec: float):
         super().__init__(daemon=True)
-        self.clip_id, self.timeout_sec, self.seconds, self.ok = clip_id, timeout_sec, None, False
+        self.clip_id, self.brief_path, self.timeout_sec = clip_id, brief_path, timeout_sec
+        self.seconds, self.ok, self.agent_done = None, False, threading.Event()
 
     def run(self) -> None:
+        while not script_ready(self.clip_id, self.brief_path):
+            if self.agent_done.wait(5):
+                return  # no script while the agent ran: the render records the voice
+        if read_stage(self.clip_id) == "script":
+            write_stage(self.clip_id, "animating")
+        if os.environ.get("LS_EARLY_VOICE", "1") == "0":
+            return
         cmd = [sys.executable, str(SCRIPTS_HERE / "render_script_episodes.py"), "--pack", "requests",
                "--prewarm-voice", self.clip_id]
         t0 = time.monotonic()
         try:
-            self.ok = run_cli(cmd, self.timeout_sec, f"{self.clip_id}:voice") == 0
+            self.ok = run_cli(cmd, self.timeout_sec, f"{self.clip_id}:voice", cwd=ENGINE_ROOT) == 0
         except Exception as exc:
             log(f"[{self.clip_id}] early voice recording failed: {exc}")
         self.seconds = round(time.monotonic() - t0, 1)
         log(f"[{self.clip_id}] early voice recording {'done' if self.ok else 'did not finish'} in {self.seconds}s")
 
 
-def run_agent_phases(clip_id: str, title: str, brief_path: Path, cli_bin: str, flavor: str, timeout_sec: int,
-                     report: dict | None = None) -> int | None:
-    """Run A (script, only when the brief lacks one) then B (build). Returns B's exit code.
+def _engine(args: list[str], timeout_sec: float, label: str, tail: deque | None = None) -> int:
+    """Run render_script_episodes.py with the engine's Python (no agent, no tokens)."""
+    cmd = [sys.executable, str(SCRIPTS_HERE / "render_script_episodes.py"), "--pack", "requests", *args]
+    return run_cli(cmd, timeout_sec, label, cwd=ENGINE_ROOT, tail=tail)
 
-    Once the script is ready, the voice is recorded alongside B (VoicePrewarm); its duration goes into
-    `report["voice_early"]`. Stages 'script' and 'animating' are written to the progress file;
-    render_script_episodes.py writes the rest. Raises subprocess.TimeoutExpired if B runs out of the shared budget.
-    """
-    deadline = time.monotonic() + timeout_sec
-    phase = "build"
-    if not script_ready(clip_id, brief_path):
-        write_stage(clip_id, "script")
-        a_budget = min(timeout_sec / 3, max(1.0, deadline - time.monotonic()))
-        log(f"[{clip_id}] script run (model {script_model(flavor) or 'default'}, budget {int(a_budget)}s)")
-        try:
-            rc = run_cli(build_cli_command(cli_bin, flavor, build_prompt(clip_id, title, brief_path, "script"),
-                                           script_model(flavor)), a_budget, f"{clip_id}:script")
-            log(f"[{clip_id}] script run exited {rc}")
-        except subprocess.TimeoutExpired:
-            log(f"[{clip_id}] script run timed out after {int(a_budget)}s")
-        except Exception as exc:
-            log(f"[{clip_id}] script run failed: {exc}")
-        if not script_ready(clip_id, brief_path):
-            log(f"[{clip_id}] no valid script yet: the build run will write it too")
-            phase = "all"
-    write_stage(clip_id, "animating")
-    remaining = deadline - time.monotonic()
-    if remaining < 30:
-        raise subprocess.TimeoutExpired("agent", timeout_sec)
-    prewarm = None
-    if phase == "build" and os.environ.get("LS_EARLY_VOICE", "1") != "0":
-        prewarm = VoicePrewarm(clip_id, min(600.0, remaining))
-        prewarm.start()
-    log(f"[{clip_id}] build run ({'script + build' if phase == 'all' else 'build'}, "
-        f"model {build_model(flavor) or 'default'}, budget {int(remaining)}s)")
+
+def empty_scenes(sheet: Path) -> list[int]:
+    """Scenes (1-based) whose preview frames are both flat, i.e. the animation drew nothing.
+
+    The contact sheet from `--preview` has one column per scene (early frame on top, late frame below),
+    rendered without captions or voice, so a broken animation leaves only the plain background."""
+    from PIL import Image
+    import numpy as np
+
+    im = np.asarray(Image.open(sheet).convert("L"), dtype=float)
+    h, w = im.shape
+    n = max(1, round(w / 270))
+    bad = []
+    for c in range(n):
+        tiles = [im[r * h // 2:(r + 1) * h // 2, c * w // n:(c + 1) * w // n] for r in (0, 1)]
+        if all(t.std() < EMPTY_SCENE_STD for t in tiles):
+            bad.append(c + 1)
+    return bad
+
+
+def automatic_checks(clip_id: str, timeout_sec: float) -> str:
+    """'' when the episode passes `--check` and every scene draws something in `--preview`; else the problems."""
+    tail: deque = deque(maxlen=60)
+    if _engine(["--check", "--ids", clip_id], min(timeout_sec, 300), f"{clip_id}:check", tail) != 0:
+        lines = [ln for ln in tail if "ERROR" in ln] or list(tail)
+        return "`--check` failed:\n" + "\n".join(lines)
+    tail.clear()
+    if _engine(["--preview", "--ids", clip_id], min(timeout_sec, 400), f"{clip_id}:preview", tail) != 0:
+        return "`--preview` failed (an animation crashed while drawing):\n" + "\n".join(tail)
+    sheet = ENGINE_ROOT / "output" / "previews" / f"{clip_id}.jpg"
     try:
-        return run_cli(build_cli_command(cli_bin, flavor, build_prompt(clip_id, title, brief_path, phase), build_model(flavor)),
-                       remaining, f"{clip_id}:build")
+        bad = empty_scenes(sheet)
+    except Exception as exc:  # no image library or no sheet: --check already passed, so go on
+        log(f"[{clip_id}] could not inspect the preview: {exc}")
+        return ""
+    if bad:
+        return (f"Scene(s) {', '.join(map(str, bad))} render as an empty background in `--preview`: their "
+                f"animation draws nothing visible (check it runs, uses the scene's timing, and stays on screen).")
+    return ""
+
+
+def make_video(clip_id: str, title: str, brief_path: Path, cli_bin: str, flavor: str, timeout_sec: int,
+               report: dict, usage: dict) -> tuple[Path | None, str]:
+    """Build one video: one agent run, then automatic checks, preview, render and publish in Python.
+
+    Returns (mp4 or None, note for a failure). `report` gets the early voice time; `usage` the agent's
+    token counts. Raises subprocess.TimeoutExpired when the shared time budget runs out."""
+    deadline = time.monotonic() + timeout_sec
+    left = lambda: deadline - time.monotonic()  # noqa: E731
+    convs: list[str] = []
+    model = build_model(flavor)
+    track = convs if flavor == "agy" else None
+
+    def agent(problems: str = "") -> None:
+        if left() < 30:
+            raise subprocess.TimeoutExpired("agent", timeout_sec)
+        kind = "fix-up" if problems else "main"
+        log(f"[{clip_id}] agent {kind} run (model {model or 'default'}, budget {int(left())}s)")
+        rc = run_cli(build_cli_command(cli_bin, flavor, build_prompt(clip_id, title, brief_path, problems), model),
+                     left(), f"{clip_id}:{'fix' if problems else 'agent'}", track=track)
+        log(f"[{clip_id}] agent {kind} run exited {rc}")
+
+    write_stage(clip_id, "animating" if script_ready(clip_id, brief_path) else "script")
+    prewarm = VoicePrewarm(clip_id, brief_path, min(600.0, left()))
+    prewarm.start()
+    try:
+        try:
+            agent()
+        finally:
+            prewarm.agent_done.set()
+        write_stage(clip_id, "animating")
+        fixed = False
+        problems = automatic_checks(clip_id, left())
+        if problems:
+            log(f"[{clip_id}] automatic checks: {problems.splitlines()[0]}")
+            agent(problems)
+            fixed = True
+            problems = automatic_checks(clip_id, left())
+            if problems:
+                return None, "The studio could not finish the animations for this video."
+        prewarm.join(max(1.0, min(left() - 60, 600)))
+        if prewarm.ok and prewarm.seconds is not None:
+            report["voice_early"] = prewarm.seconds
+
+        def render() -> tuple[int, deque]:
+            tail: deque = deque(maxlen=40)
+            if left() < 60:
+                raise subprocess.TimeoutExpired("render", timeout_sec)
+            return _engine(["--ids", clip_id, "--copy-to-web"], left(), f"{clip_id}:render", tail), tail
+
+        rc, tail = render()
+        if (rc != 0 or find_rendered_mp4(clip_id) is None) and not fixed and left() > 240:
+            log(f"[{clip_id}] render failed (exit {rc}); one fix-up run")
+            agent("The render failed:\n" + "\n".join(tail))
+            if not automatic_checks(clip_id, left()):
+                rc, tail = render()
+        mp4 = find_rendered_mp4(clip_id)
+        return mp4, "" if mp4 else "The studio could not render this video."
     finally:
-        if prewarm is not None:
-            prewarm.join(5)
-            if report is not None and prewarm.ok and prewarm.seconds is not None:
-                report["voice_early"] = prewarm.seconds
+        prewarm.agent_done.set()
+        if convs:
+            usage.update(agent_usage.usage_for(convs))
+            log(f"[{clip_id}] tokens: {agent_usage.describe(usage)}")
 
 
 def collect_timings(clip_id: str, started: float, report: dict) -> dict:
@@ -438,15 +529,12 @@ def process_one(record: dict, cli_bin: str, flavor: str, timeout_sec: int, dry_r
 
     if dry_run:
         log(f"[watch][dry-run] Would claim {clip_id} ({title})")
-        ready = script_ready(clip_id, brief_path)
-        phases = ["build"] if ready else ["script", "build"]
-        for ph in phases:
-            model = script_model(flavor) if ph == "script" else build_model(flavor)
-            prompt = build_prompt(clip_id, title, brief_path, ph)
-            cmd = build_cli_command(cli_bin, flavor, prompt, model)
-            shown = [("<prompt>" if a == prompt else a) for a in cmd]
-            log(f"[watch][dry-run] Run {ph} (script ready: {ready}): {' '.join(shown)}")
-            log(f"[watch][dry-run] Prompt:\n{prompt}\n")
+        prompt = build_prompt(clip_id, title, brief_path)
+        cmd = build_cli_command(cli_bin, flavor, prompt, build_model(flavor))
+        shown = [("<prompt>" if a == prompt else a) for a in cmd]
+        log(f"[watch][dry-run] Agent run (script ready: {script_ready(clip_id, brief_path)}): {' '.join(shown)}")
+        log(f"[watch][dry-run] Prompt:\n{prompt}\n")
+        log("[watch][dry-run] Then, without the agent: --check, --preview (empty-scene check), render --copy-to-web")
         return True
 
     log(f"[watch] Claiming {clip_id}: {title}")
@@ -455,17 +543,15 @@ def process_one(record: dict, cli_bin: str, flavor: str, timeout_sec: int, dry_r
     clear_stage(clip_id)
     forwarder = StageForwarder(clip_id, lambda stage: set_request_stage(clip_id, stage))
     forwarder.start()
-    started, report = time.time(), {}
+    started, report, usage = time.time(), {}, {}
 
     try:
-        rc = run_agent_phases(clip_id, title, brief_path, cli_bin, flavor, timeout_sec, report)
+        mp4, note = make_video(clip_id, title, brief_path, cli_bin, flavor, timeout_sec, report, usage)
         forwarder.finish()
-        mp4 = find_rendered_mp4(clip_id)
         if mp4 is not None:
             set_request_status(clip_id, "published")
             log(f"[watch] Published {clip_id} -> {mp4}")
         else:
-            note = f"CLI exited ({rc}) without producing {clip_id}.mp4."
             set_request_status(clip_id, "declined", note)
             log(f"[watch] Failed {clip_id}: {note}")
     except subprocess.TimeoutExpired:
@@ -480,11 +566,29 @@ def process_one(record: dict, cli_bin: str, flavor: str, timeout_sec: int, dry_r
         forwarder.finish()
         try:
             set_request_timings(clip_id, collect_timings(clip_id, started, report))
+            if usage:
+                set_request_tokens(clip_id, usage)
         except Exception as exc:
             log(f"[{clip_id}] could not save timings: {exc}")
         clear_stage(clip_id)
 
     return True
+
+
+def set_request_tokens(clip_id: str, usage: dict) -> bool:
+    """Local mode: store a request's agent token use in requests.json (shown on the admin page)."""
+    with _INDEX_THREAD_LOCK, file_lock(INDEX_LOCK_FILE, poll=0.1):
+        if not INDEX_FILE.exists():
+            return False
+        index = json.loads(INDEX_FILE.read_text(encoding="utf-8"))
+        hit = False
+        for rec in index:
+            if rec.get("id") == clip_id:
+                rec["tokens"] = {k: int(usage.get(k, 0)) for k in ("fresh", "cached", "output", "calls")}
+                hit = True
+        if hit:
+            INDEX_FILE.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+        return hit
 
 
 def run_local(cli_bin: str, flavor: str, args) -> int:
@@ -599,14 +703,13 @@ def remote_job(base: str, job: dict, brief: str, cli_bin: str, flavor: str, time
     forwarder = StageForwarder(
         clip_id, lambda stage: _api(base, "/api/studio/jobs", {"action": "progress", "id": clip_id, "stage": stage}))
     forwarder.start()
-    started, report = time.time(), {}
+    started, report, usage = time.time(), {}, {}
     log(f"[watch] Claimed {clip_id}: {title}")
     try:
-        run_agent_phases(clip_id, title, brief_path, cli_bin, flavor, timeout_sec, report)
-        mp4 = find_rendered_mp4(clip_id)
+        mp4, note = make_video(clip_id, title, brief_path, cli_bin, flavor, timeout_sec, report, usage)
         if mp4 is None:
             forwarder.finish()
-            _api(base, "/api/studio/jobs", {"action": "failed", "id": clip_id, "note": "The studio could not finish this video.",
+            _api(base, "/api/studio/jobs", {"action": "failed", "id": clip_id, "note": note, "tokens": usage or None,
                                             "timings": collect_timings(clip_id, started, report)})
             log(f"[watch] Failed {clip_id}: no video produced")
         else:
@@ -619,14 +722,14 @@ def remote_job(base: str, job: dict, brief: str, cli_bin: str, flavor: str, time
             except Exception as exc:
                 log(f"[{clip_id}] could not work out tags: {exc}")
                 tags = []
-            _api(base, "/api/studio/jobs", {"action": "done", "id": clip_id, **urls, "tags": tags,
+            _api(base, "/api/studio/jobs", {"action": "done", "id": clip_id, **urls, "tags": tags, "tokens": usage or None,
                                             "timings": collect_timings(clip_id, started, report)})
             log(f"[watch] Published {clip_id} -> {urls.get('videoUrl')}")
     except subprocess.TimeoutExpired:
         forwarder.finish()
         try:
             _api(base, "/api/studio/jobs", {"action": "failed", "id": clip_id, "note": f"Timed out after {timeout_sec // 60} min.",
-                                            "timings": collect_timings(clip_id, started, report)})
+                                            "tokens": usage or None, "timings": collect_timings(clip_id, started, report)})
         except Exception as exc:
             log(f"[watch] could not report timeout for {clip_id}: {exc}")
     except Exception as exc:

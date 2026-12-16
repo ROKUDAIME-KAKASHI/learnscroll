@@ -1,4 +1,4 @@
-import { qualityFromCounters, sanitizeTimings, TIMING_KEYS, type ClipCounters, type RequestStatus, type TimingKey, type TimingStats } from '@/lib/requestTypes';
+import { qualityFromCounters, sanitizeTimings, sanitizeTokens, TIMING_KEYS, TOKEN_KEYS, type AgentTokens, type ClipCounters, type RequestStatus, type TimingKey, type TimingStats, type TokenStats } from '@/lib/requestTypes';
 import { getStore } from '@/lib/server/store';
 import { isAdmin, peopleStats, studioInfo } from '@/lib/server/requests';
 import { collectVideos, hiddenClips, HIDDEN_KEY } from '@/lib/server/videos';
@@ -7,7 +7,7 @@ import { listReports, saveReports } from '@/lib/server/reports';
 /**
  * Everything the admin dashboard needs in one call. Needs an admin (see isAdmin).
  *
- * GET  -> { studio, counts, lessons, people, reports, timingStats }
+ * GET  -> { studio, counts, lessons, people, reports, timingStats, tokenStats }
  * POST { action: "hide" | "unhide", clipId }
  * POST { action: "resolve_report", id, resolution: "dismissed" | "hidden" }  ("hidden" also hides the lesson)
  */
@@ -68,8 +68,24 @@ export async function GET(request: Request) {
   }
   const timingStats: TimingStats = { count: timed.length, avg };
 
+  // average agent tokens per video over the 30 most recent finished videos that reported them
+  const counted = requests
+    .map((r) => ({ r, t: sanitizeTokens(r.tokens) }))
+    .filter((x): x is { r: typeof x.r; t: AgentTokens } => Boolean(x.t) && (x.r.status === 'published' || x.r.status === 'declined'))
+    .sort((a, b) => (b.r.finishedAt ?? b.r.submittedAt).localeCompare(a.r.finishedAt ?? a.r.submittedAt))
+    .slice(0, 30);
+  const tokenAvg = { fresh: 0, cached: 0, output: 0, calls: 0 } as AgentTokens;
+  for (const { t } of counted) for (const k of TOKEN_KEYS) tokenAvg[k] += t[k] / counted.length;
+  for (const k of TOKEN_KEYS) tokenAvg[k] = Math.round(tokenAvg[k]);
+  const tokenStats: TokenStats = {
+    count: counted.length,
+    avg: tokenAvg,
+    last: counted[0] ? { id: counted[0].r.id, tokens: counted[0].t } : undefined,
+  };
+
   return Response.json({
     timingStats,
+    tokenStats,
     studio: await studioInfo(requests),
     counts,
     lessons,

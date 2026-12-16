@@ -63,6 +63,8 @@ export interface VideoRequestRecord {
   posterUrl?: string;
   /** concept tags the studio wrote for the finished video */
   tags?: string[];
+  /** what the studio's agent used to make it (agy only) */
+  tokens?: AgentTokens;
 }
 
 /** Everyone credited on a request: starter first, then contributors in order of their first part. */
@@ -160,6 +162,36 @@ export const TIMING_KEYS = ['script', 'animating', 'waiting_render', 'voice', 'c
 export type TimingKey = (typeof TIMING_KEYS)[number];
 
 /** Average seconds per stage over recent timed, published lessons. */
+/** Agent token use for one video: fresh input, re-read (cached) input, output, and model calls. */
+export interface AgentTokens {
+  fresh: number;
+  cached: number;
+  output: number;
+  calls: number;
+}
+
+export const TOKEN_KEYS = ['fresh', 'cached', 'output', 'calls'] as const;
+
+export function sanitizeTokens(input: unknown): AgentTokens | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const o = input as Record<string, unknown>;
+  const out = {} as AgentTokens;
+  for (const k of TOKEN_KEYS) {
+    const v = o[k];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1e9) return undefined;
+    out[k] = Math.round(v);
+  }
+  return out.calls > 0 ? out : undefined;
+}
+
+/** Average agent token use per video over the most recent videos that reported it. */
+export interface TokenStats {
+  count: number;
+  avg: AgentTokens;
+  /** the most recent video's use, to compare against the average */
+  last?: { id: string; tokens: AgentTokens };
+}
+
 export interface TimingStats {
   /** how many lessons the averages come from */
   count: number;

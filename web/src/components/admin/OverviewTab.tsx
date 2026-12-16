@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Flag, Hourglass, RotateCcw } from 'lucide-react';
-import type { PublicRequest, RequestStatus, StudioInfo, TimingKey, TimingStats } from '@/lib/requestTypes';
+import type { AgentTokens, PublicRequest, RequestStatus, StudioInfo, TimingKey, TimingStats, TokenStats } from '@/lib/requestTypes';
 import { STATUS_DOT } from '@/lib/studio';
 import { Card } from './ui';
 import { RequestRow, type RequestAction } from './RequestsTab';
@@ -27,6 +27,7 @@ export function OverviewTab({
   requests,
   reports,
   timingStats,
+  tokenStats,
   now,
   onAct,
   loadBrief,
@@ -41,6 +42,7 @@ export function OverviewTab({
   requests: PublicRequest[];
   reports: AdminReport[];
   timingStats?: TimingStats;
+  tokenStats?: TokenStats;
   now: number;
   onAct: (id: string, action: RequestAction, note?: string) => Promise<void>;
   loadBrief: (id: string) => Promise<string>;
@@ -100,6 +102,7 @@ export function OverviewTab({
       </Card>
 
       <TimingCard stats={timingStats} />
+      <TokenCard stats={tokenStats} />
 
       <section>
         <h2 className="text-sm font-bold flex items-center gap-2 mb-1">
@@ -215,6 +218,59 @@ function TimingCard({ stats }: { stats?: TimingStats }) {
               <p className="flex justify-between gap-3">
                 <span className="text-ls-muted">voice (recorded during animation)</span>
                 <span className="tabular-nums font-semibold">{fmtSec(avg.voice_early)}</span>
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
+const TOKEN_ROWS: { key: keyof AgentTokens; label: string; hint: string }[] = [
+  { key: 'fresh', label: 'Fresh input', hint: 'new text the agent read' },
+  { key: 'cached', label: 'Re-read input', hint: 'the conversation re-sent on every call' },
+  { key: 'output', label: 'Output', hint: 'what the agent wrote, incl. thinking' },
+];
+
+/** Agent token use per video (agy only), from the studio worker's report. */
+function TokenCard({ stats }: { stats?: TokenStats }) {
+  const total = (t: AgentTokens) => t.fresh + t.cached + t.output;
+  return (
+    <Card>
+      <p className="text-sm font-bold">Tokens per video</p>
+      {!stats || stats.count === 0 ? (
+        <p className="mt-2 text-sm text-ls-muted">No token reports yet. They appear after the studio makes its next lesson.</p>
+      ) : (
+        <>
+          <p className="mt-0.5 text-xs text-ls-muted">
+            {stats.count === 1 ? 'From the last lesson' : `Average over the last ${stats.count} lessons`} · {stats.avg.calls} model calls
+          </p>
+          <ul className="mt-3 space-y-1.5 text-sm">
+            {TOKEN_ROWS.map((r) => (
+              <li key={r.key} className="flex justify-between gap-3">
+                <span className="text-ls-muted">
+                  {r.label} <span className="text-ls-faint text-xs">· {r.hint}</span>
+                </span>
+                <span className="tabular-nums font-semibold">{fmtTokens(stats.avg[r.key])}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 pt-3 border-t border-ls-line space-y-1 text-sm">
+            <p className="flex justify-between gap-3">
+              <span className="text-ls-muted">Total per lesson</span>
+              <span className="tabular-nums font-bold">{fmtTokens(total(stats.avg))}</span>
+            </p>
+            {stats.last && stats.count > 1 && (
+              <p className="flex justify-between gap-3">
+                <span className="text-ls-muted">Last lesson</span>
+                <span className="tabular-nums font-semibold">{fmtTokens(total(stats.last.tokens))}</span>
               </p>
             )}
           </div>

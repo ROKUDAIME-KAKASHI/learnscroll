@@ -73,11 +73,15 @@ How the worker builds videos:
 - **Parallel jobs**: up to 2 requests at once (`--parallel N` or `LS_STUDIO_PARALLEL`, 1 to 3). Scripts and
   animations run side by side, but only one render runs at a time (a lock file in
   `web/scripts/requests/.render.lock`), so a finished animation waits for the render slot.
-- **Two agent runs per job**: the script (only if the brief has no complete 7-scene script) on a faster model,
-  then animations + check + preview + render on the default model. `LS_SCRIPT_MODEL` (default
-  `gemini-4-hydrogen-medium` for agy, `sonnet` for claude) and `LS_BUILD_MODEL` (default: the CLI's own) override
-  them; if the script run fails, the build run writes the script too. `--timeout` (default 1500 s) covers both runs.
-- **Voice recorded early**: once the script is ready, the worker records the narration and Whisper caption
+- **One agent run per job**: the agent writes the script (if the brief has none) and the animations, and stops
+  once `--check` passes. The worker then previews (flagging any scene that draws nothing), renders and publishes
+  in plain Python, so no tokens are spent waiting on renders. If a check or the render fails, the agent gets one
+  short fix-up run with only the error. `LS_BUILD_MODEL` picks the model (default: the CLI's own);
+  `--timeout` (default 1500 s) covers the whole job.
+- **Token report**: with agy, each job's token use (fresh input, re-read input, output, model calls) is read from
+  agy's own conversation records, logged, and sent as `tokens` on `done`/`failed` (local mode: `requests.json`).
+  The admin Overview shows the average per video.
+- **Voice recorded early**: as soon as the script appears in the brief, the worker records the narration and Whisper caption
   timings (`render_script_episodes.py --prewarm-voice <id>`) while the animations are built; the render then
   finds them cached. Set `LS_EARLY_VOICE=0` to turn it off.
 - **Stage timings**: each job reports seconds per stage (`timings` on `done`/`failed`; local mode writes them
