@@ -37,6 +37,7 @@ from engine.config_loader import load_config  # noqa: E402
 from engine.rendering.pipeline import prewarm_voice, run_pipeline  # noqa: E402
 from engine.scripting.retention import lint_script  # noqa: E402
 from engine.scripting.director import build_project_from_episode, parse_script_md  # noqa: E402
+from engine.scripting.tags import save_tags, tags_for_episode  # noqa: E402
 from engine.scene_planner.planner import plan_scenes  # noqa: E402
 from engine.visuals import bespoke  # noqa: E402
 from engine.voice.personas import persona_for  # noqa: E402
@@ -187,6 +188,48 @@ def set_request_timings(clip_id: str, timings: dict[str, float]) -> bool:
         if hit:
             index_file.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
         return hit
+
+
+TAGS_LOCK_FILE = REQUESTS_DIR / ".tags.lock"
+
+
+def episode_tags(clip_id: str) -> list[str]:
+    """Concept tags for a finished video: the script's own **Tags** line, else worked out from similar
+    already-tagged videos and the words its narration uses."""
+    corpus: dict[str, str] = {}
+    titles: dict[str, str] = {}
+    target = None
+    for f in pack_files() + pack_files(pack="requests"):
+        for cid, ep in parse_script_md(f).items():
+            titles.setdefault(cid, ep.title)
+            corpus.setdefault(cid, ep.title + " " + " ".join(s.narration for s in ep.scenes))
+        text = f.read_text(encoding="utf-8")
+        if target is None and f"(`{clip_id}`)" in text:
+            target = next((p for p in re.split(r"\n(?=## Episode )", text) if f"(`{clip_id}`)" in p[:300]), None)
+    if clip_id not in corpus:
+        return []
+    return tags_for_episode(clip_id, titles[clip_id], corpus[clip_id], target or "", corpus=corpus)
+
+
+def record_tags(clip_id: str) -> list[str]:
+    """Save a finished video's tags to web/src/data/clip-tags.json and its request record (local mode)."""
+    tags = episode_tags(clip_id)
+    if not tags:
+        return []
+    with file_lock(TAGS_LOCK_FILE, poll=0.1):
+        save_tags(clip_id, tags)
+    index_file = REQUESTS_DIR / "requests.json"
+    with _INDEX_THREAD_LOCK, file_lock(INDEX_LOCK_FILE, poll=0.1):
+        if index_file.exists():
+            index = json.loads(index_file.read_text(encoding="utf-8"))
+            hit = False
+            for rec in index:
+                if rec.get("id") == clip_id:
+                    rec["tags"] = tags
+                    hit = True
+            if hit:
+                index_file.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    return tags
 
 
 def voice_lock_file(clip_id: str) -> Path:
@@ -509,6 +552,9 @@ def main():
             subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "2.2", "-i", str(WEB_VIDEOS_DIR / f"{cid}.mp4"),
                             "-frames:v", "1", "-vf", "scale=432:-2", "-q:v", "5", str(posters_dir / f"{cid}.jpg")],
                            check=False)
+            tags = record_tags(cid)
+            if tags:
+                print(f"tags: {', '.join(tags)}")
             if set_request_status(cid, "published"):
                 print("student request marked published (it now shows in Reels with the author's name)")
     return 0

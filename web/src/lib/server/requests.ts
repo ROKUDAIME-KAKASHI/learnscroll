@@ -168,5 +168,6 @@ export function publicView(r: VideoRequestRecord): VideoRequestRecord {
     stage: r.status === 'in_production' ? r.stage : undefined,
     videoUrl: r.videoUrl,
     posterUrl: r.posterUrl,
+    tags: r.tags,
   };
 }

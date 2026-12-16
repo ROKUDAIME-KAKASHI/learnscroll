@@ -43,3 +43,5 @@ free-explainer-engine/models/
 .vercel
 .env*
 !.env.example
+web/scripts/requests/.*.lock
+web/scripts/requests/progress/

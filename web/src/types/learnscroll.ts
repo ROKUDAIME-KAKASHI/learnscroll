@@ -72,6 +72,8 @@ export interface Clip {
   visualTheme: VisualTheme;
   /** collaboration: everyone credited after the starter */
   coCreators?: string[];
+  /** concept tags (src/data/clip-tags.json, or sent by the studio for new videos) */
+  tags?: string[];
 }
 
 export interface Quiz {

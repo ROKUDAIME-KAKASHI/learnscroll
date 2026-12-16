@@ -1,13 +1,13 @@
 import { authorized, getStore } from '@/lib/server/store';
 import { notifyPublished } from '@/lib/server/social';
-import { isStudioStage, sanitizeTimings } from '@/lib/requestTypes';
+import { isStudioStage, sanitizeTags, sanitizeTimings } from '@/lib/requestTypes';
 
 /**
  * Studio PC job queue (hosted mode). All calls need Authorization: Bearer STUDIO_TOKEN.
  *
  * POST { action: "claim" }                                   -> oldest queued request + its brief, marked in_production
  * POST { action: "progress", id, stage }                      -> current step shown to the student (only while in_production)
- * POST { action: "done", id, videoUrl, posterUrl?, timings? } -> published (timings: stage -> seconds)
+ * POST { action: "done", id, videoUrl, posterUrl?, timings?, tags? } -> published (timings: stage -> seconds; tags: concept words)
  * POST { action: "failed", id, note, timings? }              -> declined, with a short reason the student sees
  */
 export async function POST(request: Request) {
@@ -38,7 +38,8 @@ export async function POST(request: Request) {
     const videoUrl = typeof b.videoUrl === 'string' ? b.videoUrl : '';
     if (!/^https:\/\//.test(videoUrl)) return Response.json({ error: 'videoUrl must be an https URL' }, { status: 400 });
     const posterUrl = typeof b.posterUrl === 'string' && /^https:\/\//.test(b.posterUrl) ? b.posterUrl : undefined;
-    const saved = await store.updateRequest(id, { status: 'published', finishedAt: now, videoUrl, posterUrl, note: undefined, stage: undefined, ...(timings ? { timings } : {}) });
+    const tags = sanitizeTags(b.tags);
+    const saved = await store.updateRequest(id, { status: 'published', finishedAt: now, videoUrl, posterUrl, note: undefined, stage: undefined, ...(timings ? { timings } : {}), ...(tags ? { tags } : {}) });
     // tell the credited students their lesson is live (never blocks the studio's upload)
     if (saved) await notifyPublished(saved).catch(() => undefined);
     return Response.json({ request: saved });

@@ -80,7 +80,12 @@ second** per scene (a 5-second scene gets about 12-15 words).
 7. **Background music and sound-effect suggestions**: ...
 8. **Final takeaway**: ...
 9. **Suggested next episode**: ...
+10. **Tags**: plate-tectonics, volcanoes, geology, earth-science
 ```
+
+**Tags** are 4-7 lowercase concept words (hyphens, no spaces) the app uses to find related lessons. Reuse words
+already in `web/src/data/clip-tags.json` where they fit (a broad field like `physics`, `history` or `space`,
+then the specific ideas). If you leave the line out, the render picks tags automatically, less accurately.
 
 ## 4. Write the visual direction for each scene (the animation brief)
 

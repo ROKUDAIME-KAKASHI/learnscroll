@@ -53,6 +53,7 @@ from render_script_episodes import (  # noqa: E402
     REQUESTS_DIR,
     WEB_VIDEOS_DIR,
     clear_stage,
+    episode_tags,
     read_stage,
     set_request_stage,
     set_request_status,
@@ -613,7 +614,12 @@ def remote_job(base: str, job: dict, brief: str, cli_bin: str, flavor: str, time
             forwarder.poll()  # show "Publishing" right away, not at the next tick
             urls = upload_outputs(clip_id, mp4)
             forwarder.finish()
-            _api(base, "/api/studio/jobs", {"action": "done", "id": clip_id, **urls,
+            try:
+                tags = episode_tags(clip_id)  # concept tags, so the app can find related lessons
+            except Exception as exc:
+                log(f"[{clip_id}] could not work out tags: {exc}")
+                tags = []
+            _api(base, "/api/studio/jobs", {"action": "done", "id": clip_id, **urls, "tags": tags,
                                             "timings": collect_timings(clip_id, started, report)})
             log(f"[watch] Published {clip_id} -> {urls.get('videoUrl')}")
     except subprocess.TimeoutExpired:

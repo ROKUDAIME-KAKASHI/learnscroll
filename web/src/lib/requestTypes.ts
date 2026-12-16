@@ -61,6 +61,8 @@ export interface VideoRequestRecord {
   /** set when the video lives outside public/videos (hosted mode: blob storage) */
   videoUrl?: string;
   posterUrl?: string;
+  /** concept tags the studio wrote for the finished video */
+  tags?: string[];
 }
 
 /** Everyone credited on a request: starter first, then contributors in order of their first part. */
@@ -166,6 +168,15 @@ export interface TimingStats {
 }
 
 /** Keep only known stage keys with finite 0..7200 second values (input is untrusted). */
+/** Concept tags from the studio: lowercase kebab-case words, at most 10. */
+export function sanitizeTags(input: unknown): string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const out = [...new Set(input.filter((t): t is string => typeof t === 'string')
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(t) && t.length <= 40))].slice(0, 10);
+  return out.length ? out : undefined;
+}
+
 export function sanitizeTimings(input: unknown): Record<string, number> | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
   const out: Record<string, number> = {};

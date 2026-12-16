@@ -1,4 +1,5 @@
 import { getClipRetentionScore } from '@/lib/retentionEngine';
+import { tagsFor } from '@/lib/tags';
 import type { Clip, Quiz, ReelComment, Source, Topic } from '@/types/learnscroll';
 
 export interface PublishedRequestRecord {
@@ -12,6 +13,8 @@ export interface PublishedRequestRecord {
   credits?: string[];
   /** account ids (or "name:<name>" for older records) of everyone credited */
   creditIds?: string[];
+  /** concept tags the studio wrote for the video */
+  tags?: string[];
 }
 
 export interface RankedClipResult {
@@ -43,6 +46,7 @@ export function mergePlayableClips(
       topicId: r.topicId,
       subtopic: r.kind === 'collab' ? 'Collaboration' : 'Community',
       coCreators: (r.credits ?? []).slice(1),
+      tags: r.tags,
       title: r.title,
       hookText: `Created by ${r.author}`,
       level: 'beginner',
@@ -61,6 +65,7 @@ export function mergePlayableClips(
     .map((c): Clip => ({
       ...c,
       videoUrl: videoUrls[c.id] ?? c.videoUrl ?? `/videos/${c.id}.mp4`,
+      tags: tagsFor(c),
     }));
 }
 
@@ -221,6 +226,8 @@ export function rankAndSearchClips(params: {
         topic?.description ?? '',
         clip.subtopic,
         clip.visualTheme,
+        // concept tags, as words ("plate-tectonics" matches "plate tectonics")
+        ...tagsFor(clip).map((t) => t.replace(/-/g, ' ')),
       ]
         .join(' ')
         .toLowerCase();
