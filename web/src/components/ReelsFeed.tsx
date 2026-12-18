@@ -17,10 +17,11 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useApp } from '@/lib/store';
+import { profileOf, useApp } from '@/lib/store';
 import { getCreatorName } from '@/lib/clipDiscovery';
 import { COMMUNITY_TOPIC, narratorFor, useCatalog } from '@/lib/catalog';
-import { rankClipsByRetention, recordClipRetention } from '@/lib/retentionEngine';
+import { getClipRetentionScore, recordClipRetention } from '@/lib/retentionEngine';
+import { mixFeed, type InterestProfile, type InterestSignal } from '@/lib/interests';
 import { track } from '@/lib/engagement';
 import { shareClip } from '@/lib/share';
 import { useOpenProfile } from '@/lib/profileNav';
@@ -36,20 +37,23 @@ import type { Clip, Quiz, Topic } from '@/types/learnscroll';
 const TOPICS_KEY = 'learnscroll_reels_topics';
 const MIN_ENDLESS = 3;
 
-function shuffle<T>(items: T[]): T[] {
-  const a = [...items];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-/** A retention-weighted cycle (top 60% by retention score + 40% exploration) that never repeats the boundary clip. */
-function nextCycle(pool: Clip[], lastId?: string): Clip[] {
-  const ranked = rankClipsByRetention(pool);
-  const split = Math.max(1, Math.ceil(ranked.length * 0.6));
-  const cycle = [...shuffle(ranked.slice(0, split)), ...shuffle(ranked.slice(split))];
+/**
+ * One cycle of the feed, ordered by the learner's interest profile (lib/interests.ts): ~70% lessons
+ * related to what they save, finish and rewatch, ~30% well-rated discovery. Quality blends the shared
+ * score from all learners with this device's watch-time score. Never repeats the boundary clip.
+ */
+function nextCycle(
+  pool: Clip[],
+  profile: InterestProfile | undefined,
+  shared: Record<string, { score: number; views: number }>,
+  lastId?: string,
+): Clip[] {
+  const quality = (c: Clip) => {
+    const local = Math.max(0, Math.min(100, getClipRetentionScore(c) * 0.6));
+    const s = shared[c.id];
+    return s ? 0.5 * s.score + 0.5 * local : local;
+  };
+  const cycle = mixFeed(pool, profile, { quality });
   if (cycle.length > 1 && cycle[0].id === lastId) {
     [cycle[0], cycle[1]] = [cycle[1], cycle[0]];
   }
@@ -91,6 +95,8 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
     toggleSaveClip,
     toggleLikeClip,
     toggleReshareClip,
+    recordInterest,
+    markNotInterested,
     toggleFollowCreator,
     addComment,
     toggleCommentLike,
@@ -98,7 +104,15 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
     submitReport,
     submitQuizAttempt,
   } = useApp();
-  const { clips: videoClips, posters, ready } = useCatalog();
+  const { clips: videoClips, posters, ready, quality: sharedQuality } = useCatalog();
+  // latest profile and shared scores for building cycles, without rebuilding the feed on every like
+  const profileRef = useRef<InterestProfile>(profileOf(state));
+  const qualityRef = useRef(sharedQuality);
+  useEffect(() => {
+    profileRef.current = profileOf(state);
+    qualityRef.current = sharedQuality;
+  });
+  const hiddenKey = (state.interests?.hidden ?? []).join(',');
   const { toast, show } = useToast();
 
   const [openQuiz, setOpenQuiz] = useState<string | null>(null);
@@ -164,10 +178,11 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
   );
   const isMixedUp = activeSelection.length === 0 || (topicsWithVideos.length > 0 && activeSelection.length >= topicsWithVideos.length);
 
-  const pool = useMemo(
-    () => (isMixedUp ? videoClips : videoClips.filter((c) => activeSelection.includes(c.topicId))),
-    [videoClips, activeSelection, isMixedUp],
-  );
+  const pool = useMemo(() => {
+    const hidden = new Set(hiddenKey ? hiddenKey.split(',') : []);
+    const visible = videoClips.filter((c) => !hidden.has(c.id));
+    return isMixedUp ? visible : visible.filter((c) => activeSelection.includes(c.topicId));
+  }, [videoClips, activeSelection, isMixedUp, hiddenKey]);
 
   // (re)build the feed when the topic choice changes; a ?clip=<id> deep link goes first.
   // A background catalog refresh with the same topics only slots new lessons in after the current reel.
@@ -195,13 +210,24 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
     } catch {
       first = undefined;
     }
-    const cycle = nextCycle(pool.filter((c) => c.id !== first?.id));
+    const cycle = nextCycle(pool.filter((c) => c.id !== first?.id), profileRef.current, qualityRef.current);
     const items = (first ? [first, ...cycle] : cycle).map((clip) => ({ key: `${cycleCounter.current}-${clip.id}`, clip }));
     cycleCounter.current += 1;
     setFeed(items);
     setActive(0);
     scrollerRef.current?.scrollTo({ top: 0 });
   }, [pool, ready, videoClips, selectionKey]);
+
+  // "Not interested": drop that lesson from what's still to come
+  useEffect(() => {
+    if (!hiddenKey) return;
+    const hidden = new Set(hiddenKey.split(','));
+    setFeed((prev) => {
+      const at = activeRef.current;
+      const next = prev.filter((f, i) => i <= at || !hidden.has(f.clip.id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [hiddenKey]);
 
   // endless: append another shuffled cycle when getting close to the end
   const endless = pool.length >= MIN_ENDLESS;
@@ -210,13 +236,13 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
     if (active >= feed.length - 3) {
       const last = feed[feed.length - 1]?.clip.id;
       const n = cycleCounter.current++;
-      setFeed((prev) => [...prev, ...nextCycle(pool, last).map((clip) => ({ key: `${n}-${clip.id}`, clip }))]);
+      setFeed((prev) => [...prev, ...nextCycle(pool, profileRef.current, qualityRef.current, last).map((clip) => ({ key: `${n}-${clip.id}`, clip }))]);
     }
   }, [active, feed, pool, endless]);
 
   const replay = () => {
     const n = cycleCounter.current++;
-    setFeed(nextCycle(pool).map((clip) => ({ key: `${n}-${clip.id}`, clip })));
+    setFeed(nextCycle(pool, profileRef.current, qualityRef.current).map((clip) => ({ key: `${n}-${clip.id}`, clip })));
     setActive(0);
     scrollerRef.current?.scrollTo({ top: 0 });
   };
@@ -374,6 +400,7 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
               onMore={() => setMenuClip(item.clip)}
               onTopic={() => setSheetOpen(true)}
               onWatched={() => markClipWatched(item.clip.id)}
+              onInterest={(signal) => recordInterest(item.clip.id, signal)}
               saved={savedIds.has(item.clip.id)}
             />
           );
@@ -410,6 +437,15 @@ export function ReelsFeed({ onCreate }: { onCreate?: () => void }) {
                 const was = savedIds.has(menuClip.id);
                 toggleSaveClip(menuClip.id);
                 show(was ? 'Removed from saved' : 'Saved');
+              },
+            },
+            {
+              label: 'Not interested',
+              onClick: () => {
+                markNotInterested(menuClip.id);
+                show("Got it. You'll see less like this.");
+                const idx = feed.findIndex((f, i) => i >= active && f.clip.id === menuClip.id);
+                if (idx === active) goTo(active + 1);
               },
             },
             { label: muted ? 'Turn sound on' : 'Turn sound off', onClick: () => { setSoundBlocked(false); setUserMuted(muted ? false : true); } },
@@ -518,17 +554,20 @@ interface ReelProps {
   onMore: () => void;
   onTopic: () => void;
   onWatched: () => void;
+  /** an early skip or a rewatch, for the interest profile */
+  onInterest: (signal: InterestSignal) => void;
 }
 
 function Reel({
   feedKey, index, quiz, quizMastered, quizOpen, onOpenQuiz, onCloseQuiz, onAnswer, onNext,
   clip, poster, topic, creatorName, isOwnPost, isFollowing, onToggleFollow, isActive, isNear, muted, liked, reshared, saved, commentCount,
-  onToggleMute, onSoundBlocked, onLike, onOpenComments, onReshare, onShare, onMore, onTopic, onWatched,
+  onToggleMute, onSoundBlocked, onLike, onOpenComments, onReshare, onShare, onMore, onTopic, onWatched, onInterest,
 }: ReelProps) {
   const openProfile = useOpenProfile();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mutedRef = useRef(muted);
   const onSoundBlockedRef = useRef(onSoundBlocked);
+  const onInterestRef = useRef(onInterest);
   // this reel's quiz answer: undefined = not answered yet, null = skipped
   const [picked, setPicked] = useState<number | null | undefined>(undefined);
   const quizShownRef = useRef(false);
@@ -576,6 +615,9 @@ function Reel({
           loopsCompleted: loopsRef.current,
           saved,
         });
+        // early swipe-away = not for me; watching it round again = really into it
+        if (watchSecRef.current < 3 && loopsRef.current === 0) onInterestRef.current('skip');
+        else if (loopsRef.current >= 1) onInterestRef.current('rewatch');
         watchSecRef.current = 0;
         loopsRef.current = 0;
       }
@@ -587,6 +629,7 @@ function Reel({
   useEffect(() => {
     mutedRef.current = muted;
     onSoundBlockedRef.current = onSoundBlocked;
+    onInterestRef.current = onInterest;
   });
 
   useEffect(() => {

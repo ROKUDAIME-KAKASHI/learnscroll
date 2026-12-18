@@ -31,3 +31,7 @@
 - Concept tags: every video has 4-7 tags in `../web/src/data/clip-tags.json` (the app's "related lessons").
   New scripts carry a `**Tags**:` line; `--copy-to-web` and the hosted worker save it (or, if missing, pick tags
   from similar videos via `engine/scripting/tags.py`). Hand edits to the JSON are kept.
+- Visual looks: new videos get a look (`engine/visuals/looks.py`: background, colours, fonts, line feel; 2D
+  only, so any PC renders it). Picked at `--scaffold` from the script and recent history, stored in
+  `episodes/looks.json`; older videos have no entry and keep the classic look. The renderer recolours each
+  scene by colour role, so episodes drawn in kit colours fit any look. Preview another look with `LS_LOOK=<id>`.

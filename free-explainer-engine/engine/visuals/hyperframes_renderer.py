@@ -20,6 +20,7 @@ from engine.visuals.hf_topic_scenes import TOPIC_SCENES
 from engine.visuals.plugins import load_all_plugins
 
 from engine.visuals import bespoke  # noqa: E402  (per-episode animations)
+from engine.visuals import looks as looks_mod  # noqa: E402  (per-video visual looks)
 ALL_SCENES = {**GENERIC_SCENES, **GENERIC_SCENES_2, **TOPIC_SCENES, **load_all_plugins()}
 from engine.visuals.renderer_2d import PALETTES, VISUAL_BG_OVERRIDES
 
@@ -490,12 +491,14 @@ CAMERA_JS = {
 
 # =========================================================================== scene file
 
-def _scene_html(scene: ScenePlanItem, sid: str, dur: float, fade_in: float) -> str:
+def _scene_html(scene: ScenePlanItem, sid: str, dur: float, fade_in: float, look=None) -> str:
     if scene.visual_type in VISUAL_BG_OVERRIDES:
         top, bottom, accent = VISUAL_BG_OVERRIDES[scene.visual_type]
     else:
         top, bottom, accent = PALETTES.get(scene.music_mood, PALETTES["curiosity"])
     light = scene.visual_type == "stickmen_dialogue"
+    if look is not None:
+        accent, light = look.accent, look.light
     p = sid
     vt = scene.visual_type
     # Explain with motion, not sentences: the subtitles already carry the words.
@@ -513,9 +516,18 @@ def _scene_html(scene: ScenePlanItem, sid: str, dur: float, fade_in: float) -> s
     else:
         markup, vcss, vjs = VIZ.get(vt, viz_particles)(p, dur, accent)
 
+    look_css, look_defs = "", ""
+    bg_css = (f"radial-gradient(ellipse 80% 45% at 50% 38%, {_rgba(accent, 0.07 if light else 0.2)} 0%, rgba(0,0,0,0) 70%),\n"
+              f"                  linear-gradient(180deg, {_rgb(top)} 0%, {_rgb(bottom)} 100%)")
+    if look is not None:  # the video's look: recolour the scene, swap background, fonts and line feel
+        markup, vcss, vjs = (looks_mod.recolor(x, look) for x in (markup, vcss, vjs))
+        if not look.glow:
+            markup = looks_mod.flatten_glow(markup, p)
+        bg_css, look_css, look_defs = look.background, looks_mod.scene_css(p, look), looks_mod.scene_defs(p, look)
+
     n = len(scene.heading)
     hsize = 68 if n <= 22 else 60 if n <= 38 else 52 if n <= 56 else 44
-    ink = "rgb(15,23,42)" if light else "#ffffff"
+    ink = _rgb(look.ink) if look is not None else "rgb(15,23,42)" if light else "#ffffff"
     cam = CAMERA_JS.get(scene.camera, '{{scale:1}},{{scale:1.03,duration:{d},ease:"sine.inOut"}}').format(d=f"{dur:.2f}")
     stage = scene.stage.replace("_", " ")
 
@@ -523,8 +535,7 @@ def _scene_html(scene: ScenePlanItem, sid: str, dur: float, fade_in: float) -> s
   <style>
     #{p} {{ position:absolute; inset:0; overflow:hidden; font-family:Inter, sans-serif; }}
     #{p} .bg {{ position:absolute; inset:0;
-      background: radial-gradient(ellipse 80% 45% at 50% 38%, {_rgba(accent, 0.07 if light else 0.2)} 0%, rgba(0,0,0,0) 70%),
-                  linear-gradient(180deg, {_rgb(top)} 0%, {_rgb(bottom)} 100%); }}
+      background: {bg_css}; }}
     #{p} .cam {{ position:absolute; inset:0; transform-origin:50% 45%; }}
     #{p} .viz {{ position:absolute; left:0; top:0; }}
     #{p} .badge {{ position:absolute; left:120px; top:200px; padding:12px 30px; border-radius:40px;
@@ -534,9 +545,11 @@ def _scene_html(scene: ScenePlanItem, sid: str, dur: float, fade_in: float) -> s
       font:900 {hsize}px/1.12 Inter; letter-spacing:-0.02em; text-shadow:0 6px 24px {"rgba(255,255,255,0.6)" if light else "rgba(0,0,0,0.45)"}; }}
     #{p} .bar {{ position:absolute; left:0; bottom:0; height:10px; width:{W}px; background:{_rgb(accent)}; transform-origin:left; }}
     {vcss}
+    {look_css}
   </style>
   <div id="{p}" data-composition-id="{p}" data-width="{W}" data-height="{H}" data-layout-allow-overlap>
     <div id="{p}-wrap" style="position:absolute;inset:0">
+      {look_defs}
       <div class="bg"></div>
       <div id="{p}-cam" class="cam">{markup}</div>
       <div id="{p}-badge" class="badge">{_esc(stage)}</div>
@@ -558,8 +571,12 @@ def _scene_html(scene: ScenePlanItem, sid: str, dur: float, fade_in: float) -> s
 """
 
 
-def _captions_html(cues: list[SubtitleCue], total: float, accent_for) -> str:
+def _captions_html(cues: list[SubtitleCue], total: float, accent_for, look=None) -> str:
     groups, js = [], []
+    txt = _rgb(look.caption_text) if look is not None else "#ffffff"
+    panel = look.caption_panel if look is not None else "rgba(6,10,20,0.66)"
+    font = look.font if look is not None else "Inter"
+    shadow = "none" if look is not None and look.light else "0 3px 10px rgba(0,0,0,0.5)"
     for gi, c in enumerate(cues):
         cid = f"cap-g{gi}"
         acc = accent_for(c.start_sec)
@@ -574,9 +591,9 @@ def _captions_html(cues: list[SubtitleCue], total: float, accent_for) -> str:
             spans.append(f'<span id="{wid}" class="w">{_esc(w)}</span>')
             if c.words:
                 js.append(f'tl.set("#{wid}",{{opacity:1}},{ws:.3f});')
-                js.append(f'tl.fromTo("#{wid}",{{backgroundColor:"rgba(0,0,0,0)",color:"#ffffff",scale:1}},'
+                js.append(f'tl.fromTo("#{wid}",{{backgroundColor:"rgba(0,0,0,0)",color:"{txt}",scale:1}},'
                           f'{{backgroundColor:"{_rgb(acc)}",color:"{"#0a0e18" if dark_text else "#ffffff"}",scale:1.08,duration:0.08}},{ws:.3f});')
-                js.append(f'tl.to("#{wid}",{{backgroundColor:"rgba(0,0,0,0)",color:"#ffffff",scale:1,duration:0.08}},{max(ws + 0.09, we):.3f});')
+                js.append(f'tl.to("#{wid}",{{backgroundColor:"rgba(0,0,0,0)",color:"{txt}",scale:1,duration:0.08}},{max(ws + 0.09, we):.3f});')
         groups.append(f'<div id="{cid}" class="clip grp" data-start="{start:.3f}" data-duration="{dur:.3f}" data-track-index="1">'
                       f'<div id="{cid}-in" class="panel" style="border-color:{_rgba(acc, 0.6)}">{" ".join(spans)}</div></div>')
         js.append(f'tl.fromTo("#{cid}-in",{{opacity:0,y:22,scale:0.96}},{{opacity:1,y:0,scale:1,duration:0.18,ease:"power3.out"}},{start:.3f});')
@@ -584,9 +601,9 @@ def _captions_html(cues: list[SubtitleCue], total: float, accent_for) -> str:
   <style>
     #captions {{ position:absolute; inset:0; pointer-events:none; }}
     #captions .grp {{ position:absolute; left:0; right:0; top:1440px; display:flex; justify-content:center; }}
-    #captions .panel {{ max-width:930px; padding:22px 34px; border-radius:30px; background:rgba(6,10,20,0.66);
-      border:2px solid; text-align:center; font:900 50px/1.32 Inter; color:#fff; box-shadow:0 18px 50px rgba(0,0,0,0.35); }}
-    #captions .w {{ display:inline-block; padding:0 10px; border-radius:14px; text-shadow:0 3px 10px rgba(0,0,0,0.5); }}
+    #captions .panel {{ max-width:930px; padding:22px 34px; border-radius:30px; background:{panel};
+      border:2px solid; text-align:center; font:900 50px/1.32 {font}; color:{txt}; box-shadow:0 18px 50px rgba(0,0,0,0.35); }}
+    #captions .w {{ display:inline-block; padding:0 10px; border-radius:14px; text-shadow:{shadow}; }}
   </style>
   <div id="captions" data-composition-id="captions" data-width="{W}" data-height="{H}" data-layout-allow-overlap data-layout-allow-caption-zone>
     {"".join(groups)}
@@ -615,6 +632,12 @@ def build_hyperframes_project(
     (project_dir / "compositions").mkdir(parents=True, exist_ok=True)
     shutil.copytree(KIT_DIR / "lib", project_dir / "assets" / "lib", dirs_exist_ok=True)
 
+    clip_id = next((sc.visual_type[len(bespoke.PREFIX):].rpartition(":")[0] for sc in scenes
+                    if sc.visual_type.startswith(bespoke.PREFIX)), "")
+    look = looks_mod.look_for(clip_id) if clip_id else None
+    if look is not None and look.id == "midnight":
+        look = None  # the classic look is the original rendering
+
     starts, t = [], 0.0
     for dsec in durations:
         starts.append(round(t * fps) / fps)
@@ -627,17 +650,19 @@ def build_hyperframes_project(
         is_last = i == len(scenes) - 1
         slot = (total - st) if is_last else (starts[i + 1] - st + transition_sec)
         fade = 0.0 if i == 0 else transition_sec
-        (project_dir / "compositions" / f"{sid}.html").write_text(_scene_html(sc, sid, slot, fade), encoding="utf-8")
+        (project_dir / "compositions" / f"{sid}.html").write_text(_scene_html(sc, sid, slot, fade, look), encoding="utf-8")
         hosts.append(f'<div id="{sid}" data-composition-id="{sid}" data-composition-src="compositions/{sid}.html" '
                      f'data-start="{st:.4f}" data-duration="{slot:.4f}" data-track-index="{i % 2}" data-track-kind="graphics" '
                      f'data-width="{W}" data-height="{H}" style="z-index:{i + 1}"></div>')
 
     def accent_for(time_s: float):
+        if look is not None:
+            return look.accent
         idx = max(0, sum(1 for s in starts if s <= time_s) - 1)
         sc = scenes[idx]
         return (VISUAL_BG_OVERRIDES.get(sc.visual_type) or PALETTES.get(sc.music_mood, PALETTES["curiosity"]))[2]
 
-    (project_dir / "compositions" / "captions.html").write_text(_captions_html(cues, total, accent_for), encoding="utf-8")
+    (project_dir / "compositions" / "captions.html").write_text(_captions_html(cues, total, accent_for, look), encoding="utf-8")
     hosts.append(f'<div id="captions" data-composition-id="captions" data-composition-src="compositions/captions.html" '
                  f'data-start="0" data-duration="{total:.4f}" data-track-index="2" data-track-kind="captions" '
                  f'data-width="{W}" data-height="{H}" style="z-index:{len(scenes) + 5}"></div>')
@@ -651,7 +676,7 @@ def build_hyperframes_project(
     <script src="assets/lib/three.min.js"></script>
     <style>
       * {{ margin:0; padding:0; box-sizing:border-box; }}
-      html, body {{ width:{W}px; height:{H}px; overflow:hidden; background:#05070d; }}
+      html, body {{ width:{W}px; height:{H}px; overflow:hidden; background:{_rgb(look.base) if look is not None else "#05070d"}; }}
       #root {{ position:relative; width:100%; height:100%; }}
     </style>
   </head>

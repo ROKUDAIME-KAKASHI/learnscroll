@@ -106,6 +106,11 @@ blocked for any scene without a bespoke animation, except a final next-episode c
    ```
 2. Fill in `episodes/clip-cars-16.py`, one function per scene, `scene_N(p, d, a, sc)`, using the
    kit in `engine/visuals/kit.py`. A complete worked example is `episodes/clip-tech-7.py`.
+   The scaffold also picks the video's **look** (chalkboard, blueprint, coloured pencil, woodcut,
+   risograph, terminal, whiteboard, neon, Swiss poster, pop art or the classic midnight) from the
+   script's content, avoiding looks recent videos used. Its `LOOK:` line at the top of the file says
+   how to draw for it. Keep to the kit colours (WHITE, YEL, BLUE, GREEN, RED, ORANGE): the renderer
+   turns them into the look's own ink and colours. `--look <clip-id> [look]` shows or changes it.
    ```python
    def scene_4(p, d, a, sc):          # d = this scene's real narration length in seconds
        s = Scene(p, d, a)             # canvas 1080x1920; keep the action in y = 420..1450

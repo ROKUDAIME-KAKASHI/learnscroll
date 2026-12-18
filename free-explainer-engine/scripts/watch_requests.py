@@ -63,6 +63,7 @@ from render_script_episodes import (  # noqa: E402
     WEB_VIDEOS_DIR,
     clear_stage,
     episode_tags,
+    ensure_look,
     file_lock,
     read_stage,
     set_request_stage,
@@ -254,7 +255,7 @@ def build_prompt(clip_id: str, title: str, brief_path: Path, problems: str = "")
         f"factual or format error.\n"
         f"3. In `free-explainer-engine/`, scaffold `episodes/{clip_id}.py` with "
         f"`.venv\\Scripts\\python.exe scripts\\render_script_episodes.py --pack requests --scaffold {clip_id}` "
-        f"(if it doesn't exist yet) and implement bespoke animations for every scene.\n"
+        f"(if it doesn't exist yet) and implement bespoke animations for every scene, in the LOOK its header names.\n"
         f"4. Run {check} and fix any errors.\n" + stop
     )
 
@@ -418,6 +419,17 @@ def automatic_checks(clip_id: str, timeout_sec: float) -> str:
     return ""
 
 
+def give_look(clip_id: str) -> None:
+    """Make sure a new video has its look (the scaffold normally picks it; this covers agents that skipped it)."""
+    try:
+        from render_script_episodes import load, pack_files
+        ep = load(pack_files(pack="requests")).get(clip_id)
+        if ep is not None:
+            log(f"[{clip_id}] look: {ensure_look(ep).name}")
+    except Exception as exc:  # a missing look only means the classic look
+        log(f"[{clip_id}] could not pick a look: {exc}")
+
+
 def make_video(clip_id: str, title: str, brief_path: Path, cli_bin: str, flavor: str, timeout_sec: int,
                report: dict, usage: dict) -> tuple[Path | None, str]:
     """Build one video: one agent run, then automatic checks, preview, render and publish in Python.
@@ -448,6 +460,7 @@ def make_video(clip_id: str, title: str, brief_path: Path, cli_bin: str, flavor:
         finally:
             prewarm.agent_done.set()
         write_stage(clip_id, "animating")
+        give_look(clip_id)
         fixed = False
         problems = automatic_checks(clip_id, left())
         if problems:

@@ -40,6 +40,7 @@ from engine.scripting.director import build_project_from_episode, parse_script_m
 from engine.scripting.tags import save_tags, tags_for_episode  # noqa: E402
 from engine.scene_planner.planner import plan_scenes  # noqa: E402
 from engine.visuals import bespoke  # noqa: E402
+from engine.visuals import looks  # noqa: E402
 from engine.voice.personas import persona_for  # noqa: E402
 
 SCRIPTS_DIR = ROOT.parent / "web" / "scripts" / "output"
@@ -191,6 +192,16 @@ def set_request_timings(clip_id: str, timings: dict[str, float]) -> bool:
 
 
 TAGS_LOCK_FILE = REQUESTS_DIR / ".tags.lock"
+LOOKS_LOCK_FILE = REQUESTS_DIR / ".looks.lock"
+
+
+def ensure_look(ep, look_id: str | None = None) -> "looks.Look":
+    """The video's visual look: chosen once from its script (and what recent videos used), then kept.
+    Only new (bespoke, non-legacy) episodes get one; `look_id` overrides the choice."""
+    text = " ".join([ep.title] + [f"{sc.narration} {sc.direction}" for sc in ep.scenes])
+    REQUESTS_DIR.mkdir(parents=True, exist_ok=True)
+    with file_lock(LOOKS_LOCK_FILE, poll=0.1):
+        return looks.assign_look(ep.clip_id, text, look_id=look_id)
 
 
 def episode_tags(clip_id: str) -> list[str]:
@@ -374,14 +385,18 @@ def check_episode(ep) -> tuple[list[str], list[str]]:
 
 
 def scaffold(ep) -> Path:
-    """Create episodes/<clip-id>.py with one stub per scene, each documenting its script lines."""
+    """Create episodes/<clip-id>.py with one stub per scene, each documenting its script lines.
+    Also picks the video's look and writes its style brief at the top of the file."""
     path = bespoke.episode_file(ep.clip_id)
     if path.exists():
         raise SystemExit(f"{path} already exists; edit it instead")
     path.parent.mkdir(parents=True, exist_ok=True)
+    look = ensure_look(ep)
     out = [f'"""Bespoke animations for {ep.clip_id}: {ep.title}',
            "",
            "One function per scene, written from that scene's visual direction. Kit and rules: engine/visuals/kit.py",
+           "",
+           looks.brief_line(look),
            '"""', "from engine.visuals.kit import BLUE, GREEN, ORANGE, RED, WHITE, YEL, Scene, math  # noqa: F401", ""]
     for i, sc in enumerate(ep.scenes, 1):
         out += ["", f"def scene_{i}(p, d, a, sc):",
@@ -442,6 +457,8 @@ def main():
     ap.add_argument("--check", action="store_true", help="validate format + show each scene's animation; no render")
     ap.add_argument("--next-id", metavar="PREFIX", help="print the next free clip id for a prefix (cars, space, hist, art, tech, math...)")
     ap.add_argument("--scaffold", metavar="CLIP_ID", help="create episodes/<clip-id>.py with a bespoke-animation stub per scene")
+    ap.add_argument("--look", nargs="+", metavar=("CLIP_ID", "LOOK"),
+                    help=f"show (or set) a new video's look: {', '.join(looks.LOOKS)}. Chosen automatically from the script")
     ap.add_argument("--preview", action="store_true", help="contact sheet of every scene's animation (no voice, no render)")
     ap.add_argument("--prewarm-voice", metavar="CLIP_ID",
                     help="record the narration and caption timings now (cached), so the later render skips them")
@@ -462,7 +479,17 @@ def main():
     if args.scaffold:
         if args.scaffold not in eps:
             ap.error(f"{args.scaffold} not found in the script packs; write the episode first")
-        print(f"created {scaffold(eps[args.scaffold])}")
+        path = scaffold(eps[args.scaffold])
+        print(f"created {path}\n{looks.brief_line(ensure_look(eps[args.scaffold]))}")
+        return 0
+    if args.look:
+        cid = args.look[0]
+        if cid not in eps:
+            ap.error(f"{cid} not found in the script packs; write the episode first")
+        want = args.look[1] if len(args.look) > 1 else None
+        if want and want not in looks.LOOKS:
+            ap.error(f"look must be one of {', '.join(looks.LOOKS)}")
+        print(looks.brief_line(ensure_look(eps[cid], want)))
         return 0
     if args.prewarm_voice:
         cid = args.prewarm_voice

@@ -2,6 +2,8 @@
 
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { track } from '@/lib/engagement';
+import type { EngagementType } from '@/lib/requestTypes';
+import { applySignal, knownTags, seedProfile, unhide, type InterestSignal, type InterestProfile } from '@/lib/interests';
 import { syncFollow, syncLike } from '@/lib/social';
 import {
   AppState,
@@ -27,6 +29,35 @@ import {
 } from '@/lib/feedEngine';
 
 const STORAGE_KEY = 'learnscroll_v1_state';
+
+/** Which learner actions also teach the interest profile, and how (see lib/interests.ts). */
+const ENGAGEMENT_SIGNAL: Partial<Record<EngagementType, InterestSignal>> = {
+  complete: 'complete',
+  click: 'like',
+  unclick: 'unlike',
+  save: 'save',
+  unsave: 'unsave',
+  boost: 'reshare',
+  unboost: 'unreshare',
+  comment: 'comment',
+  quiz_right: 'quiz_right',
+  quiz_wrong: 'quiz_wrong',
+};
+
+// set by the provider: updates the interest profile in app state
+let learnInterest: ((clipId: string, signal: InterestSignal) => void) | null = null;
+
+/** Send the shared engagement signal and teach this learner's interest profile in one go. */
+function trackAndLearn(clipId: string, type: EngagementType) {
+  track(clipId, type);
+  const signal = ENGAGEMENT_SIGNAL[type];
+  if (signal) learnInterest?.(clipId, signal);
+}
+
+/** The learner's profile, or a fresh one seeded from their onboarding topics. */
+export function profileOf(s: Pick<AppState, 'interests' | 'userTopics'>): InterestProfile {
+  return s.interests ?? seedProfile(s.userTopics.map((t) => t.topicId));
+}
 const SYNC_AT_KEY = 'learnscroll_synced_at';
 
 /** Saves the account's part of the state on the server and remembers when. */
@@ -135,6 +166,11 @@ interface AppContextValue {
   toggleSaveClip: (clipId: string) => void;
   toggleLikeClip: (clipId: string) => void;
   toggleReshareClip: (clipId: string) => void;
+  /** teach the interest profile something the feed noticed (an early skip, a rewatch) */
+  recordInterest: (clipId: string, signal: InterestSignal) => void;
+  /** "Not interested": hide the lesson and show less like it */
+  markNotInterested: (clipId: string) => void;
+  undoNotInterested: (clipId: string) => void;
   toggleFollowCreator: (creatorName: string) => void;
   addComment: (clipId: string, text: string) => void;
   toggleCommentLike: (clipId: string, commentId: string) => void;
@@ -172,6 +208,7 @@ export interface SyncedState {
   streak?: AppState['streak'];
   feedMode?: FeedMode;
   xp?: number;
+  interests?: InterestProfile;
 }
 
 function toSynced(s: AppState): SyncedState {
@@ -201,6 +238,7 @@ function toSynced(s: AppState): SyncedState {
     streak: s.streak,
     feedMode: s.feedMode,
     xp: s.xp,
+    interests: s.interests,
   };
 }
 
@@ -403,6 +441,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         date: todayStr,
         goalCount: state.user.dailyGoal,
         userTopics: state.userTopics,
+        interests: state.interests,
         allClips: state.clips,
         allQuizzes: state.quizzes,
         watchedClipIds: state.watchedClipIds,
@@ -430,6 +469,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     state.quizAttempts,
     state.savedClips,
     state.feedMode,
+    state.interests,
     todayStr,
   ]);
 
@@ -494,6 +534,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         date: today,
         goalCount: dailyGoal,
         userTopics,
+        interests: prev.interests,
         allClips: prev.clips,
         allQuizzes: prev.quizzes,
         watchedClipIds: prev.watchedClipIds,
@@ -545,6 +586,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             date: today,
             goalCount: nextUser.dailyGoal,
             userTopics: nextTopics,
+            interests: prev.interests,
             allClips: prev.clips,
             allQuizzes: prev.quizzes,
             watchedClipIds: prev.watchedClipIds,
@@ -566,9 +608,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const recordInterest = useCallback((clipId: string, signal: InterestSignal) => {
+    setState((prev) => ({
+      ...prev,
+      interests: applySignal(profileOf(prev), knownTags(clipId, prev.clips.find((c) => c.id === clipId)), signal, clipId),
+    }));
+  }, []);
+  useEffect(() => {
+    learnInterest = recordInterest;
+    return () => {
+      learnInterest = null;
+    };
+  }, [recordInterest]);
+  const markNotInterested = useCallback((clipId: string) => recordInterest(clipId, 'not_interested'), [recordInterest]);
+  const undoNotInterested = useCallback((clipId: string) => {
+    setState((prev) => ({ ...prev, interests: unhide(profileOf(prev), clipId) }));
+  }, []);
+
   const markClipWatched = useCallback((clipId: string) => {
     const today = getTodayDateString();
-    if (!stateRef.current.watchedClipIds.includes(clipId)) track(clipId, 'complete');
+    if (!stateRef.current.watchedClipIds.includes(clipId)) trackAndLearn(clipId, 'complete');
     setState((prev) => {
       const currentSet = prev.dailySets[today];
       // Reels can play clips outside today's daily set: they still count as watched and earn XP once.
@@ -628,6 +687,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         date: today,
         goalCount: count,
         userTopics: prev.userTopics,
+        interests: prev.interests,
         allClips: prev.clips,
         allQuizzes: prev.quizzes,
         watchedClipIds: prev.watchedClipIds,
@@ -672,7 +732,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isCorrect: selectedOptionIndex === null ? null : selectedOptionIndex === quiz.correctOptionIndex,
         answeredAt: new Date().toISOString(),
       };
-      if (attempt.isCorrect !== null) track(clipId, attempt.isCorrect ? 'quiz_right' : 'quiz_wrong');
+      if (attempt.isCorrect !== null) trackAndLearn(clipId, attempt.isCorrect ? 'quiz_right' : 'quiz_wrong');
       const quizXp =
         attempt.isCorrect === true ? 15 : attempt.isCorrect === false ? 5 : 0;
       setState((prev) => ({
@@ -705,6 +765,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             date: today,
             goalCount: remainingCount,
             userTopics: prev.userTopics,
+            interests: prev.interests,
             allClips: prev.clips,
             allQuizzes: prev.quizzes,
             watchedClipIds: prev.watchedClipIds,
@@ -740,7 +801,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleSaveClip = useCallback((clipId: string) => {
-    track(clipId, stateRef.current.savedClips.some((s) => s.clipId === clipId) ? 'unsave' : 'save');
+    trackAndLearn(clipId, stateRef.current.savedClips.some((s) => s.clipId === clipId) ? 'unsave' : 'save');
     setState((prev) => {
       const exists = prev.savedClips.some((s) => s.clipId === clipId);
       const savedClips = exists
@@ -752,7 +813,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleLikeClip = useCallback((clipId: string) => {
     const wasLiked = (stateRef.current.likedClipIds ?? []).includes(clipId);
-    track(clipId, wasLiked ? 'unclick' : 'click');
+    trackAndLearn(clipId, wasLiked ? 'unclick' : 'click');
     // tell the server (signed-in accounts only) so the lesson's creators get a notification
     if (stateRef.current.user && !stateRef.current.user.guest) syncLike(clipId, !wasLiked);
     setState((prev) => {
@@ -766,7 +827,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleReshareClip = useCallback((clipId: string) => {
-    track(clipId, (stateRef.current.resharedClipIds ?? []).includes(clipId) ? 'unboost' : 'boost');
+    trackAndLearn(clipId, (stateRef.current.resharedClipIds ?? []).includes(clipId) ? 'unboost' : 'boost');
     setState((prev) => {
       const current = prev.resharedClipIds ?? [];
       const exists = current.includes(clipId);
@@ -797,7 +858,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const addComment = useCallback((clipId: string, text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    track(clipId, 'comment');
+    trackAndLearn(clipId, 'comment');
     setState((prev) => {
       const name = prev.user?.displayName?.trim() || 'Learner';
       const rawHandle = prev.user?.username?.trim() || name.toLowerCase().replace(/[^a-z0-9._]/g, '');
@@ -1008,6 +1069,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         extendDailySet,
         submitQuizAttempt,
         toggleSaveClip,
+        recordInterest,
+        markNotInterested,
+        undoNotInterested,
         toggleLikeClip,
         toggleReshareClip,
         toggleFollowCreator,

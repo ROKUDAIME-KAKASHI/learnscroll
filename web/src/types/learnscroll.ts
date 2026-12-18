@@ -166,6 +166,8 @@ export interface UserProfile {
 }
 
 export interface AppState {
+  /** what this learner is into, per concept tag (lib/interests.ts); synced with the account */
+  interests?: import('@/lib/interests').InterestProfile;
   user: UserProfile | null;
   userTopics: UserTopic[];
   sources: Source[];

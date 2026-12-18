@@ -1,3 +1,4 @@
+import { affinity, currentWeights, knownTags, seedProfile, type InterestProfile } from '@/lib/interests';
 import {
   Clip,
   DailySet,
@@ -47,6 +48,8 @@ export interface GenerateSetParams {
   savedClipIds?: string[];
   feedMode?: FeedMode;
   excludeClipIds?: string[];
+  /** the learner's interest profile (lib/interests.ts); seeded from userTopics when missing */
+  interests?: InterestProfile;
 }
 
 export function generateDailySet(params: GenerateSetParams): DailySet {
@@ -61,9 +64,14 @@ export function generateDailySet(params: GenerateSetParams): DailySet {
     savedClipIds = [],
     feedMode = 'for_you',
     excludeClipIds = [],
+    interests,
   } = params;
 
-  const approvedClips = allClips.filter((c) => c.status === 'approved');
+  const profile = interests ?? seedProfile(userTopics.map((t) => t.topicId));
+  const hiddenSet = new Set(profile.hidden);
+  // "Not interested" lessons never come back
+  const approvedClips = allClips.filter((c) => c.status === 'approved' && !hiddenSet.has(c.id));
+  const tagWeights = currentWeights(profile);
   const watchedSet = new Set([...watchedClipIds, ...excludeClipIds]);
   const excludeSet = new Set(excludeClipIds);
   const savedSet = new Set(savedClipIds);
@@ -147,7 +155,9 @@ export function generateDailySet(params: GenerateSetParams): DailySet {
     const engagementScore = mode === 'fresh' ? engagement * 3 : engagement * 10;
     const freshScore = freshnessBoost(clip, mode);
     const deterministicJitter = (clip.id.charCodeAt(clip.id.length - 1) % 5) * 0.25;
-    return engagementScore + freshScore + deterministicJitter;
+    // how well the lesson's concept tags match what this learner saves, finishes and rewatches (-1..1)
+    const interest = affinity(tagWeights, knownTags(clip.id, clip)) * (mode === 'fresh' ? 20 : 30);
+    return engagementScore + freshScore + interest + deterministicJitter;
   };
 
   const picked: Clip[] = [];

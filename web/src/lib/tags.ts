@@ -13,7 +13,7 @@ import type { Clip } from '@/types/learnscroll';
 const FILE_TAGS: Record<string, string[]> = CLIP_TAGS;
 
 /** Broad field tag for each topic, matching the words used in clip-tags.json. */
-const TOPIC_TAG: Record<string, string> = {
+export const TOPIC_TAG: Record<string, string> = {
   'topic-ai': 'artificial-intelligence',
   'topic-art': 'art-history',
   'topic-business': 'business',

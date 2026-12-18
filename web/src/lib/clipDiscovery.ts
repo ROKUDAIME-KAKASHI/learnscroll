@@ -1,4 +1,5 @@
 import { getClipRetentionScore } from '@/lib/retentionEngine';
+import { noteClipTags } from '@/lib/interests';
 import { tagsFor } from '@/lib/tags';
 import type { Clip, Quiz, ReelComment, Source, Topic } from '@/types/learnscroll';
 
@@ -60,13 +61,15 @@ export function mergePlayableClips(
       visualTheme: 'code',
     }));
 
-  return [...studentClips, ...stateClips]
+  const merged = [...studentClips, ...stateClips]
     .filter((c) => c.status === 'approved' && Boolean(videoUrls[c.id] || c.videoUrl))
     .map((c): Clip => ({
       ...c,
       videoUrl: videoUrls[c.id] ?? c.videoUrl ?? `/videos/${c.id}.mp4`,
       tags: tagsFor(c),
     }));
+  noteClipTags(merged); // so the interest profile can learn from an action knowing only the lesson id
+  return merged;
 }
 
 /**
