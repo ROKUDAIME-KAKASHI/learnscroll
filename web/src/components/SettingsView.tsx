@@ -1,5 +1,8 @@
 'use client';
 
+import { currentWeights } from '@/lib/interests';
+import { tagLabel } from '@/lib/tags';
+
 import { useShowAdminLink } from '@/lib/useAdminLink';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -47,6 +50,15 @@ interface SettingsViewProps {
 /** Profile: header, stats, highlights, and a grid of your posts / reshares / saved / liked reels. */
 export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: SettingsViewProps) {
   const { state, topics, updateSettings, toggleFollowCreator, exportUserData, signOut, deleteAccount, isGuest } = useApp();
+  // top interests the feed has learned (onboarding topics, then what this person saves, finishes and rewatches)
+  const learned = useMemo(() => {
+    if (!state.interests) return [];
+    return Object.entries(currentWeights(state.interests))
+      .filter(([, w]) => w >= 1.5)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([t]) => t);
+  }, [state.interests]);
   const showAdmin = useShowAdminLink();
   const { clips, posters, published } = useCatalog();
   const { toast, show } = useToast();
@@ -290,6 +302,20 @@ export function SettingsView({ onOpenReels, onNavigate, onNeedAccount }: Setting
             <Plus size={14} /> Edit topics
           </button>
         </div>
+
+        {/* what the feed has learned (lib/interests.ts): the strongest tags, from saves, finishes, rewatches */}
+        {learned.length > 0 && (
+          <div className="mt-4">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ls-muted">Your feed has learned you like</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {learned.map((t) => (
+                <span key={t} className="h-7 px-2.5 rounded-full bg-ls-raised text-xs font-semibold inline-flex items-center">
+                  {tagLabel(t)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* collection switch */}

@@ -1,5 +1,7 @@
 'use client';
 
+import { getTodayDateString } from '@/lib/feedEngine';
+
 import React, { useMemo, useState } from 'react';
 import { Bell, CheckCheck, Flame, MessageCircle, Plus, Sparkles } from 'lucide-react';
 import { useApp } from '@/lib/store';
@@ -108,7 +110,9 @@ export function ForYouView({ onOpenReels, onNavigate }: ForYouViewProps) {
   }, [ranked, followingSet, user.displayName]);
 
   const goal = Math.min(user.dailyGoal ?? 10, ranked.length);
-  const doneToday = ranked.slice(0, goal).filter((r) => watchedSet.has(r.clip.id)).length;
+  const todayStr = getTodayDateString();
+  // lessons actually finished today (any screen), not just ones watched at some point
+  const doneToday = Math.min(goal, state.finishedToday?.date === todayStr ? state.finishedToday.ids.length : 0);
   const follow = (name: string) => {
     const was = followingSet.has(name.toLowerCase());
     toggleFollowCreator(name);

@@ -6,6 +6,8 @@ A new video gets its tags from, in order:
 1. an explicit line in its script section:  ``**Tags**: plate-tectonics, volcanoes, geology``
 2. otherwise, automatic matching: the words already used as tags across the library are looked
    for in the title and narration, plus the broad field tag for the clip's theme prefix.
+3. when that finds too little (a subject the library hasn't covered yet), the most distinctive words
+   of the title and narration become new tags, so no video is left untagged.
 
 Reusing the existing words is what makes "related" work: two videos are related when they share tags.
 """
@@ -74,6 +76,21 @@ will shall may might must do does did done have has had having get gets got make
 up down off again still even ever never always next thanks watching here's it's that's don't doesn't isn't""".split())
 
 
+# title words that say nothing about the subject ("explain the difference between ...")
+FILLER = set("""explain explained explaining explains difference differences between versus use uses used using
+work works working happen happens happening interesting something someone about full benefits tell want
+best better good great thing things way ways really total episode part form forms type types kind kinds
+need needs know new old big small people person year years day days lot lots way world question answer
+actually worth worthwhile benefit compare comparison case cases example examples reason reasons
+instead while became become becomes help helps helped learn learns learned already buy buying bought test
+tests based simple simply replace replaces replaced million billion cost costs first last same different
+because through without within around after before during until since own another other others such
+see seen look looks feel feels think thinks thought start starts started end ends keep keeps kept take
+takes took give gives gave come comes came goes going went turn turns run runs right left high low long
+short whole half less fast slow real true main key mean means meant called call says said point points
+place places part parts set sets put puts""".split())
+
+
 def _words(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z][a-z0-9']+", text.lower()) if w not in STOP and len(w) > 2]
 
@@ -113,6 +130,7 @@ def auto_tags(clip_id: str, title: str, narration: str, library: dict[str, list[
 
     # 1. borrow from the nearest neighbours
     docs = {k: v for k, v in (corpus or {}).items() if k in library and k != clip_id}
+    me: dict[str, float] = {}
     if docs:
         vecs = _tfidf({**docs, clip_id: f"{title} {title} {narration}"})
         me = vecs.pop(clip_id)
@@ -134,7 +152,42 @@ def auto_tags(clip_id: str, title: str, narration: str, library: dict[str, list[
     m = re.match(r"clip-([a-z]+)-", clip_id)
     broad = PREFIX_TAG.get(m.group(1)) if m else None
     ranked = [t for t, sc in sorted(scores.items(), key=lambda kv: -kv[1]) if sc >= 0.6 and t != broad]
+
+    # 3. a subject the library hasn't covered: its own most distinctive words become new tags
+    if len(ranked) < 4:
+        ranked += [t for t in new_terms(title, narration, me) if t not in ranked and t != broad][: 5 - len(ranked)]
     return (([broad] if broad else []) + ranked)[:MAX_TAGS]
+
+
+def new_terms(title: str, narration: str, weights: dict[str, float] | None = None) -> list[str]:
+    """Distinctive words of a video as candidate tags: subject words of the title first, then words the
+    narration keeps coming back to (weighted by how unusual they are across the library, when known)."""
+    said = Counter(_words(narration))
+    cands: Counter = Counter()
+    # repeated two-word phrases ("passive income", "neural networks") stay together
+    seq = [w for w in re.findall(r"[a-z][a-z0-9']+", f"{title} . {title} . {narration}".lower())]
+    pairs = Counter(f"{a} {b}" for a, b in zip(seq, seq[1:])
+                    if a not in STOP and b not in STOP and a not in FILLER and b not in FILLER
+                    and len(a) > 2 and len(b) > 2 and not a.isdigit() and not b.isdigit())
+    phrases = [ph for ph, c in pairs.items() if c >= 3]
+    for ph in phrases:
+        cands[ph.replace(" ", "-")] += 2 + pairs[ph]
+    in_phrase = {w for ph in phrases for w in ph.split()}
+    for w in dict.fromkeys(_words(title)):
+        if w in in_phrase:
+            continue
+        if w not in FILLER and w not in GENERIC and not w.isdigit():
+            cands[w] += 3 + said[w]
+    for w, c in said.items():
+        if c >= 3 and w not in in_phrase and w not in FILLER and w not in GENERIC and not w.isdigit():
+            cands[w] += c * 0.4 * (1 + 8 * (weights or {}).get(w, 0.05))
+    out: list[str] = []
+    for w, _ in cands.most_common():
+        # one form per word ("volcano" / "volcanoes")
+        base = w[:-1] if w.endswith("s") and not w.endswith("ss") and w[:-1] in cands else w
+        if base not in out and len(base) <= 30:
+            out.append(base)
+    return clean(out)
 
 
 def tags_for_episode(clip_id: str, title: str, narration: str, section_text: str = "",

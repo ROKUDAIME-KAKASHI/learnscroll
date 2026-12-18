@@ -168,6 +168,8 @@ export interface UserProfile {
 export interface AppState {
   /** what this learner is into, per concept tag (lib/interests.ts); synced with the account */
   interests?: import('@/lib/interests').InterestProfile;
+  /** distinct lessons finished today (any screen), for the home page's daily goal */
+  finishedToday?: { date: string; ids: string[] };
   user: UserProfile | null;
   userTopics: UserTopic[];
   sources: Source[];

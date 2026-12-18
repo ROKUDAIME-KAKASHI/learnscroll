@@ -42,3 +42,14 @@ def test_save_tags_keeps_hand_edits(tmp_path):
     assert T.save_tags("clip-a", ["auto"], path=f) is False
     assert T.save_tags("clip-b", ["auto"], path=f) is True
     assert json.loads(f.read_text(encoding="utf-8")) == {"clip-a": ["mine"], "clip-b": ["auto"]}
+
+
+def test_new_subject_gets_its_own_tags():
+    """A subject no tag in the library covers still gets tags, from its own distinctive words."""
+    from engine.scripting.tags import auto_tags
+    narration = ("Vaccines train the body before the real infection. Vaccines show the immune system a harmless "
+                 "copy, so antibodies are ready. Passive income is not this. Antibodies remember. Antibodies "
+                 "multiply fast when vaccines have taught them the shape.")
+    tags = auto_tags("clip-custom-x1", "How vaccines help the body", narration, library={"clip-a": ["volcanoes"]})
+    assert "vaccines" in tags and "antibodies" in tags
+    assert not {"help", "how", "body-before"} & set(tags)

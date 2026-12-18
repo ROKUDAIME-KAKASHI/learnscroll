@@ -1,3 +1,4 @@
+import { placeAnswer } from '@/lib/quizOrder';
 import { Clip, Quiz, Source, Topic } from '@/types/learnscroll';
 import {
   CARS_SPACE_CLIPS,
@@ -1442,7 +1443,9 @@ export const SEED_CLIPS: Clip[] = [
   ...HISTORY_ART_CLIPS,
 ];
 
-export const SEED_QUIZZES: Quiz[] = [
+// answers spread over A-D (lib/quizOrder.ts); the lists below were written mostly with the answer second
+export const SEED_QUIZZES: Quiz[] = ([
+
   {
     id: 'quiz-code-1',
     clipId: 'clip-code-1',
@@ -1934,4 +1937,4 @@ export const SEED_QUIZZES: Quiz[] = [
   ...CARS_SPACE_QUIZZES,
   ...TECH_MATH_QUIZZES,
   ...HISTORY_ART_QUIZZES,
-];
+] as Quiz[]).map(placeAnswer);

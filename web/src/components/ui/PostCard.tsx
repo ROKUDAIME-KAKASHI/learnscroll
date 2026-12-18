@@ -168,23 +168,6 @@ export function PostCard(p: PostCardProps) {
             </span>
           </div>
         )}
-        {/* top chips */}
-        <div className="absolute top-2.5 inset-x-2.5 z-20 flex items-center justify-between pointer-events-none">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/60 backdrop-blur px-2.5 h-7 text-xs font-semibold">
-            <span className="h-2 w-2 rounded-full" style={{ background: accent }} />
-            {topic?.name ?? clip.subtopic}
-          </span>
-          <span className="flex items-center gap-1.5">
-            {p.watched && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-ls-accent text-ls-ink px-2 h-7 text-xs font-bold">
-                <CheckCheck size={14} /> Watched
-              </span>
-            )}
-            <span className="rounded-full bg-black/60 backdrop-blur px-2.5 h-7 inline-flex items-center text-xs font-semibold tabular-nums">
-              {mins}:{secs}
-            </span>
-          </span>
-        </div>
         {/* bottom controls */}
         <div className="absolute bottom-3 inset-x-2.5 z-20 flex items-center justify-between">
           <button
@@ -196,14 +179,24 @@ export function PostCard(p: PostCardProps) {
             {p.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
             {p.muted ? 'Sound off' : 'Sound on'}
           </button>
-          <button
-            type="button"
-            onClick={p.onOpenReel}
-            className="h-8 w-8 rounded-full bg-black/60 backdrop-blur inline-flex items-center justify-center cursor-pointer"
-            aria-label="Watch full screen"
-          >
-            <Maximize2 size={15} />
-          </button>
+          <span className="flex items-center gap-1.5">
+            {p.watched && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-ls-accent text-ls-ink px-2 h-8 text-xs font-bold">
+                <CheckCheck size={14} /> Watched
+              </span>
+            )}
+            <span className="rounded-full bg-black/60 backdrop-blur px-2.5 h-8 inline-flex items-center text-xs font-semibold tabular-nums">
+              {mins}:{secs}
+            </span>
+            <button
+              type="button"
+              onClick={p.onOpenReel}
+              className="h-8 w-8 rounded-full bg-black/60 backdrop-blur inline-flex items-center justify-center cursor-pointer"
+              aria-label="Watch full screen"
+            >
+              <Maximize2 size={15} />
+            </button>
+          </span>
         </div>
         <div className="absolute inset-x-0 bottom-0 z-20 h-[3px] bg-white/10">
           <div className="h-full bg-ls-accent" style={{ width: `${progress * 100}%` }} />
@@ -212,6 +205,10 @@ export function PostCard(p: PostCardProps) {
 
       {/* lesson text */}
       <div className="px-3.5 pt-3">
+        <p className="mb-1 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em]" style={{ color: accent }}>
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: accent }} />
+          {topic?.name ?? clip.subtopic}
+        </p>
         <h3 className="font-display text-[18px] font-bold leading-snug tracking-[-0.01em]">{clip.title}</h3>
         {extra && (
           <p className={`mt-1 text-sm text-ls-muted leading-snug ${expanded ? '' : 'line-clamp-1'}`}>

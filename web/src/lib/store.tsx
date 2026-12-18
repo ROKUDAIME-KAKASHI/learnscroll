@@ -20,6 +20,7 @@ import {
   UserProfile,
   UserTopic,
 } from '@/types/learnscroll';
+import { placeAnswer } from '@/lib/quizOrder';
 import { SEED_CLIPS, SEED_QUIZZES, SEED_SOURCES, SEED_TOPICS } from '@/data/seed';
 import {
   daysBetween,
@@ -209,6 +210,7 @@ export interface SyncedState {
   feedMode?: FeedMode;
   xp?: number;
   interests?: InterestProfile;
+  finishedToday?: AppState['finishedToday'];
 }
 
 function toSynced(s: AppState): SyncedState {
@@ -239,6 +241,7 @@ function toSynced(s: AppState): SyncedState {
     feedMode: s.feedMode,
     xp: s.xp,
     interests: s.interests,
+    finishedToday: s.finishedToday,
   };
 }
 
@@ -337,7 +340,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           commentsByClip: parsed.commentsByClip ?? {},
           sources: mergeById(parsed.sources, SEED_SOURCES),
           clips: mergeClips(parsed.clips, SEED_CLIPS),
-          quizzes: mergeById(parsed.quizzes, SEED_QUIZZES),
+          // built-in quizzes always come from the code (fixes reach everyone); admin-added ones are kept
+          quizzes: [...SEED_QUIZZES, ...(parsed.quizzes ?? []).filter((q) => !SEED_QUIZZES.some((s) => s.id === q.id))],
         });
       }
     } catch {
@@ -628,6 +632,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const markClipWatched = useCallback((clipId: string) => {
     const today = getTodayDateString();
     if (!stateRef.current.watchedClipIds.includes(clipId)) trackAndLearn(clipId, 'complete');
+    // the home page's daily goal: distinct lessons finished today, on any screen; reaching it keeps the streak
+    setState((prev) => {
+      const done = prev.finishedToday?.date === today ? prev.finishedToday.ids : [];
+      if (done.includes(clipId)) return prev;
+      const ids = [...done, clipId];
+      const reached = ids.length >= (prev.user?.dailyGoal ?? 10);
+      return { ...prev, finishedToday: { date: today, ids }, streak: reached ? advanceStreak(prev.streak, today) : prev.streak };
+    });
     setState((prev) => {
       const currentSet = prev.dailySets[today];
       // Reels can play clips outside today's daily set: they still count as watched and earn XP once.
@@ -954,11 +966,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const nextQuizzes = quizData
           ? [
               ...prev.quizzes,
-              {
+              placeAnswer({
                 ...quizData,
                 id: `quiz-${Date.now()}`,
                 clipId,
-              },
+              }),
             ]
           : prev.quizzes;
         return {
